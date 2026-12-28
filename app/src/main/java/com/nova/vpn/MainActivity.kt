@@ -1,5 +1,7 @@
 package com.nova.vpn
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.Manifest
 import android.content.pm.PackageManager
@@ -12,6 +14,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -22,11 +26,15 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
+    private val connectivityExecutor = Executors.newFixedThreadPool(2)
+    private var connectionPulse: AnimatorSet? = null
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var stateText: TextView
     private lateinit var detailText: TextView
@@ -52,6 +60,10 @@ class MainActivity : Activity() {
         private const val ICE = 0xFF9BC9F5.toInt()
         private const val WHITE = 0xFFF3F7FF.toInt()
         private const val MUTED = 0xFF9EACC2.toInt()
+        private const val MAX_RANK_CANDIDATES = 100
+        private const val MAX_CONNECTION_ATTEMPTS = 8
+        private const val VPN_START_TIMEOUT_MS = 8_000L
+        private const val CONNECTIVITY_PROBE_TIMEOUT_MS = 2_800L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +128,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), 0xFF476487.toInt())
             }
             setOnClickListener {
+                animate().rotationBy(90f).setDuration(240L).start()
                 startActivity(Intent(this@MainActivity, NetworkSettingsActivity::class.java))
             }
         }
@@ -335,8 +348,11 @@ class MainActivity : Activity() {
                         publish("Добавлено серверов: ${refresh.added}.")
                     }
                 }
-                val ranked = SubscriptionManager.rankCandidates(candidates.take(250))
-                val ordered = if (ranked.isNotEmpty()) ranked else candidates.take(30)
+                val ranked = SubscriptionManager.rankCandidates(
+                    candidates.take(MAX_RANK_CANDIDATES)
+                )
+                val ordered = (if (ranked.isNotEmpty()) ranked else candidates)
+                    .take(MAX_CONNECTION_ATTEMPTS)
                 if (ordered.isEmpty()) {
                     publish("Нет доступных серверов")
                     return@execute
@@ -363,9 +379,9 @@ class MainActivity : Activity() {
                     if (cancelRequested) break
 
                     AutoVlessVpnService.start(this, config, candidate.id)
-                    if (!waitForVpnState(18_000L)) {
+                    if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
                         AutoVlessVpnService.stop(this)
-                        if (!cancelRequested) Thread.sleep(1_200L)
+                        if (!cancelRequested) Thread.sleep(350L)
                         continue
                     }
                     if (cancelRequested) {
@@ -384,7 +400,7 @@ class MainActivity : Activity() {
                     }
 
                     AutoVlessVpnService.stop(this)
-                    if (!cancelRequested) Thread.sleep(1_800L)
+                    if (!cancelRequested) Thread.sleep(350L)
                 }
 
                 if (cancelRequested) {
@@ -403,13 +419,13 @@ class MainActivity : Activity() {
     }
 
     private fun waitForVpnState(timeoutMs: Long): Boolean {
-        val until = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < until) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
             if (cancelRequested) return false
             when (VpnStatus.state.value) {
                 VpnConnectionState.CONNECTED -> return true
                 VpnConnectionState.ERROR -> return false
-                else -> Thread.sleep(350L)
+                else -> Thread.sleep(150L)
             }
         }
         return VpnStatus.state.value == VpnConnectionState.CONNECTED && !cancelRequested
@@ -420,27 +436,41 @@ class MainActivity : Activity() {
             "https://cp.cloudflare.com/generate_204",
             "https://connectivitycheck.gstatic.com/generate_204"
         )
-        repeat(3) {
-            if (cancelRequested) return false
-            for (endpoint in urls) {
-                if (cancelRequested) return false
+        val completion = ExecutorCompletionService<Boolean>(connectivityExecutor)
+        val checks = urls.map { endpoint ->
+            completion.submit<Boolean> {
                 var connection: HttpURLConnection? = null
                 try {
+                    if (cancelRequested) return@submit false
                     connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 2_000
+                        readTimeout = 2_000
                         instanceFollowRedirects = false
                         useCaches = false
                     }
-                    if (connection.responseCode in 200..399) return true
+                    connection.responseCode in 200..399
                 } catch (_: Exception) {
+                    false
                 } finally {
                     connection?.disconnect()
                 }
             }
-            if (!cancelRequested) Thread.sleep(900L)
         }
-        return false
+
+        val deadline = System.nanoTime() +
+            TimeUnit.MILLISECONDS.toNanos(CONNECTIVITY_PROBE_TIMEOUT_MS)
+        try {
+            repeat(checks.size) {
+                if (cancelRequested) return false
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) return false
+                val completed = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return false
+                if (runCatching { completed.get() }.getOrDefault(false)) return true
+            }
+            return false
+        } finally {
+            checks.forEach { if (!it.isDone) it.cancel(true) }
+        }
     }
 
     private fun refreshSubscriptions(showToast: Boolean) {
@@ -505,12 +535,77 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun animateText(target: TextView, message: String) {
+        if (target.text.toString() == message) return
+        target.animate().cancel()
+        target.animate()
+            .alpha(0f)
+            .setDuration(100L)
+            .withEndAction {
+                target.text = message
+                target.animate().alpha(1f).setDuration(170L).start()
+            }
+            .start()
+    }
+
     private fun setDetails(message: String) {
-        if (::detailText.isInitialized) detailText.text = message
+        if (::detailText.isInitialized) animateText(detailText, message)
     }
 
     private fun setState(message: String) {
-        if (::stateText.isInitialized) stateText.text = message
+        if (::stateText.isInitialized) animateText(stateText, message)
+    }
+
+    private fun updateConnectionAnimation() {
+        if (!::connectButton.isInitialized || !::connectButtonLabel.isInitialized) return
+        val active = selectingAutomatically ||
+            VpnStatus.state.value == VpnConnectionState.CONNECTING
+
+        if (active) {
+            if (connectionPulse?.isStarted == true) return
+            connectionPulse?.cancel()
+            val interpolator = AccelerateDecelerateInterpolator()
+            val scaleX = ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.045f).apply {
+                duration = 850L
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.REVERSE
+                this.interpolator = interpolator
+            }
+            val scaleY = ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.045f).apply {
+                duration = 850L
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.REVERSE
+                this.interpolator = interpolator
+            }
+            val labelAlpha = ObjectAnimator.ofFloat(connectButtonLabel, View.ALPHA, 0.78f, 1f).apply {
+                duration = 850L
+                repeatCount = ObjectAnimator.INFINITE
+                repeatMode = ObjectAnimator.REVERSE
+                this.interpolator = interpolator
+            }
+            connectionPulse = AnimatorSet().apply {
+                playTogether(scaleX, scaleY, labelAlpha)
+                start()
+            }
+        } else {
+            connectionPulse?.cancel()
+            connectionPulse = null
+            connectButton.animate().cancel()
+            connectButtonLabel.animate().cancel()
+            connectButton.scaleX = 1f
+            connectButton.scaleY = 1f
+            connectButtonLabel.alpha = 1f
+        }
+    }
+
+    private fun stopConnectionAnimation() {
+        connectionPulse?.cancel()
+        connectionPulse = null
+        if (::connectButton.isInitialized) {
+            connectButton.scaleX = 1f
+            connectButton.scaleY = 1f
+        }
+        if (::connectButtonLabel.isInitialized) connectButtonLabel.alpha = 1f
     }
 
     private fun setButtonsEnabled(enabled: Boolean) {
@@ -552,31 +647,32 @@ class MainActivity : Activity() {
         if (!::stateText.isInitialized) return
         when (VpnStatus.state.value) {
             VpnConnectionState.CONNECTED -> {
-                stateText.text = "Подключено"
+                animateText(stateText, "Подключено")
                 val id = VpnStatus.activeConnectionId.value
                 val node = id?.let { ConnectionStore.find(this, it) }
-                serverText.text = "Сервер: ${node?.name ?: "автоматически выбран"}"
+                animateText(serverText, "Сервер: ${node?.name ?: "автоматически выбран"}")
             }
             VpnConnectionState.CONNECTING -> {
-                stateText.text = "Подключаюсь…"
-                serverText.text = "Сервер: автоматически"
+                animateText(stateText, "Подключаюсь…")
+                animateText(serverText, "Сервер: автоматически")
             }
             VpnConnectionState.ERROR -> {
-                stateText.text = "Ошибка соединения"
-                serverText.text = "Повторный выбор сервера"
+                animateText(stateText, "Ошибка соединения")
+                animateText(serverText, "Повторный выбор сервера")
             }
             VpnConnectionState.DISCONNECTED -> {
-                stateText.text = "Отключено"
-                serverText.text = "Режим: автоматический выбор"
+                animateText(stateText, "Отключено")
+                animateText(serverText, "Сервер: автоматически")
             }
         }
-        connectButtonLabel.text = when {
+        animateText(connectButtonLabel, when {
             selectingAutomatically -> "ОТМЕНИТЬ\nПОДБОР"
             VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ\nVPN"
             VpnStatus.state.value == VpnConnectionState.CONNECTING -> "ПОДКЛЮЧЕНИЕ…"
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
-        }
+        })
+        updateConnectionAnimation()
         if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
     }
 
@@ -678,10 +774,22 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    override fun onStop() {
+        stopConnectionAnimation()
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::connectButton.isInitialized) updateConnectionAnimation()
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(statusTicker)
+        stopConnectionAnimation()
         executor.shutdownNow()
         subscriptionExecutor.shutdownNow()
+        connectivityExecutor.shutdownNow()
         super.onDestroy()
     }
 }

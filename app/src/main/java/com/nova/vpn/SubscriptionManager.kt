@@ -186,7 +186,7 @@ object SubscriptionManager {
         protectSocket: ((Socket) -> Boolean)? = null
     ): List<SavedConnection> {
         if (candidates.isEmpty()) return emptyList()
-        val pool = Executors.newFixedThreadPool(12)
+        val pool = Executors.newFixedThreadPool(16)
         return try {
             val tasks: List<Callable<Pair<SavedConnection, Int>?>> = candidates.map { candidate ->
                 Callable<Pair<SavedConnection, Int>?> {
@@ -197,7 +197,7 @@ object SubscriptionManager {
                         socket = Socket()
                         if (protectSocket != null && !protectSocket(socket)) return@Callable null
                         val start = System.nanoTime()
-                        socket.connect(InetSocketAddress(profile.host, profile.port), 2500)
+                        socket.connect(InetSocketAddress(profile.host, profile.port), 1200)
                         val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start).toInt()
                         candidate to elapsed
                     } catch (_: Exception) {
@@ -207,7 +207,7 @@ object SubscriptionManager {
                     }
                 }
             }
-            val futures = pool.invokeAll(tasks, 5, TimeUnit.SECONDS)
+            val futures = pool.invokeAll(tasks, 3, TimeUnit.SECONDS)
             val results: List<Pair<SavedConnection, Int>> = futures.mapNotNull { future ->
                 if (future.isCancelled) {
                     null
