@@ -27,7 +27,7 @@ A TCP handshake is only a preliminary latency check; it does not prove that prox
 
 ## Build
 
-Requires JDK 17, Android SDK Platform 37 and Gradle 9.5.0.
+Requires JDK 17, Android SDK Platform 36 and Gradle 9.5.0.
 
 ```bash
 gradle :app:assembleDebug
