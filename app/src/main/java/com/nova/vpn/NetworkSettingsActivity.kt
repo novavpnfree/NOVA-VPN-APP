@@ -38,7 +38,6 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var selectedAppsText: TextView
     private lateinit var domainsInput: EditText
     private lateinit var backgroundStatus: TextView
-    private lateinit var savedStatus: TextView
 
     private var appMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private var siteMode = RoutingMode.ONLY_SELECTED_VIA_VPN
@@ -73,7 +72,7 @@ class NetworkSettingsActivity : Activity() {
         setContentView(scroll)
 
         root.addView(text("НАСТРОЙКИ NOVA", 25f, white, true))
-        root.addView(text("❄  ЗИМНЯЯ СЕРИЯ  ·  СЕТЬ И МАРШРУТИЗАЦИЯ", 9f, ice, true).apply {
+        root.addView(text("СЕТЬ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
             letterSpacing = 0.08f
             setPadding(0, dp(5), 0, dp(20))
         })
@@ -156,19 +155,10 @@ class NetworkSettingsActivity : Activity() {
             BackgroundAccessHelper.requestBatteryExemption(this)
         }
 
-        savedStatus = text(
-            "Изменения сохраняются автоматически.",
-            11f, ice, true
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-        }
-        root.addView(savedStatus, margin(top = 2))
-
         root.addView(text(
-            "Параметры сохраняются сразу после изменения. Новые правила применятся при следующем подключении или после переподключения VPN.",
+            "Для применения новых правил переподключите VPN.",
             11f, muted
-        ).apply { setPadding(0, dp(8), 0, 0) })
+        ).apply { setPadding(0, dp(10), 0, 0) })
 
         attachAutoSave()
         uiReady = true
@@ -246,9 +236,8 @@ class NetworkSettingsActivity : Activity() {
                     packages = selectedPackages.toSet()
                 )
             )
-            savedStatus.text = "✓  Сохранено автоматически"
         }.onFailure {
-            savedStatus.text = "Не удалось сохранить: ${it.message ?: "ошибка"}"
+            android.util.Log.e("NOVASettings", "Не удалось сохранить настройки", it)
         }
     }
 

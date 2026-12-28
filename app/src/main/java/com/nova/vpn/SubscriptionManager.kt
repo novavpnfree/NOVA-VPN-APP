@@ -38,44 +38,64 @@ object SubscriptionManager {
         SubscriptionSource("Leon406 SubCrawler", "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/v2")
     )
 
-    fun refresh(context: Context): RefreshResult {
-        var added = 0
-        var errors = 0
-        var checked = 0
-        val failed = mutableListOf<String>()
+    private data class DownloadedSource(
+        val source: SubscriptionSource,
+        val links: List<String>
+    )
 
-        for (source in sources) {
-            try {
-                val text = download(source.url)
-                val links = decodeAndExtract(text)
-                if (links.isEmpty()) {
-                    failed += source.name
-                    continue
-                }
-                checked++
-                links.forEach { link ->
-                    try {
-                        val profile = ConnectionProfileParser.parse(link)
-                        if (isLocalEndpoint(profile.host)) {
-                            errors++
-                            return@forEach
-                        }
-                        val nodeName = profile.name?.takeIf { it.isNotBlank() }
-                            ?: "${profile.protocol.displayName} · ${profile.host}"
-                        if (ConnectionStore.addImported(context, link, source.name, nodeName)) added++
-                    } catch (_: Exception) {
+    fun refresh(context: Context): RefreshResult {
+        val pool = Executors.newFixedThreadPool(8)
+        val futures = try {
+            pool.invokeAll(
+                sources.map { source ->
+                    Callable { DownloadedSource(source, decodeAndExtract(download(source.url))) }
+                },
+                18,
+                TimeUnit.SECONDS
+            )
+        } finally {
+            pool.shutdownNow()
+        }
+
+        var checked = 0
+        var errors = 0
+        val failed = mutableListOf<String>()
+        val imports = ArrayList<ImportedConnectionInput>(8000)
+
+        for (index in sources.indices) {
+            val future = futures[index]
+            if (future.isCancelled) {
+                failed += sources[index].name
+                continue
+            }
+            val downloaded = runCatching { future.get() }.getOrNull()
+            if (downloaded == null || downloaded.links.isEmpty()) {
+                failed += sources[index].name
+                continue
+            }
+            checked++
+            for (link in downloaded.links) {
+                if (imports.size >= 8000) break
+                try {
+                    val profile = ConnectionProfileParser.parse(link)
+                    if (isLocalEndpoint(profile.host)) {
                         errors++
+                        continue
                     }
+                    val nodeName = profile.name?.takeIf { it.isNotBlank() }
+                        ?: "${profile.protocol.displayName} · ${profile.host}"
+                    imports += ImportedConnectionInput(link, downloaded.source.name, nodeName)
+                } catch (_: Exception) {
+                    errors++
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Subscription failed: ${source.name}", e)
-                failed += source.name
             }
         }
 
-        context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
-            .edit().putLong("last_refresh", System.currentTimeMillis()).apply()
-
+        val added = ConnectionStore.addImportedBatch(context, imports)
+        if (checked > 0) {
+            context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
+                .edit().putLong("last_refresh", System.currentTimeMillis()).apply()
+        }
         return RefreshResult(
             added = added,
             total = ConnectionStore.loadSubscriptionCandidates(context).size,
@@ -92,8 +112,8 @@ object SubscriptionManager {
     private fun download(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 12_000
-            readTimeout = 18_000
+            connectTimeout = 5_000
+            readTimeout = 7_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "NOVA-VPN-Android/0.1")
             setRequestProperty("Accept", "text/plain,*/*")

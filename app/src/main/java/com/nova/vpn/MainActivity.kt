@@ -26,6 +26,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val subscriptionExecutor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var stateText: TextView
     private lateinit var detailText: TextView
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var diagnosticText: TextView
     private lateinit var diagnosticButton: Button
     @Volatile private var diagnosticRunning = false
+    @Volatile private var refreshingSubscriptions = false
     @Volatile private var busy = false
     @Volatile private var selectingAutomatically = false
     @Volatile private var cancelRequested = false
@@ -60,6 +62,7 @@ class MainActivity : Activity() {
         buildUi()
         SubscriptionRefreshScheduler.schedule(this)
         updateStatus()
+        updateNodeCount()
         handler.post(statusTicker)
         requestBackgroundOperationAccess()
         if (SubscriptionManager.lastRefresh(this) == 0L ||
@@ -91,8 +94,8 @@ class MainActivity : Activity() {
         brand.addView(label("NOVA VPN", 30f, WHITE, true).apply {
             letterSpacing = 0.10f
         })
-        brand.addView(label("❄  WINTER EDITION  ·  AUTO SELECT", 10f, ICE, true).apply {
-            letterSpacing = 0.12f
+        brand.addView(label("АВТОМАТИЧЕСКИЙ ВЫБОР СЕРВЕРА", 10f, ICE, true).apply {
+            letterSpacing = 0.08f
             setPadding(0, dp(5), 0, dp(20))
         })
         header.addView(
@@ -126,29 +129,6 @@ class MainActivity : Activity() {
         )
         root.addView(header, marginParams(bottom = 5))
 
-        val winterCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(17), dp(18), dp(17))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF1B3453.toInt(), 0xFF18243C.toInt(), 0xFF252044.toInt())
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), 0xFF476487.toInt())
-            }
-        }
-        root.addView(winterCard, marginParams(bottom = 15))
-        winterCard.addView(label("ЗИМНИЙ РЕЖИМ", 10f, ICE, true).apply {
-            letterSpacing = 0.14f
-        })
-        winterCard.addView(label("Один тап — и готово", 21f, WHITE, true).apply {
-            setPadding(0, dp(7), 0, dp(4))
-        })
-        winterCard.addView(label(
-            "NOVA сама проверит доступные узлы, выберет подходящий и переключится на другой при сбое.",
-            12f, 0xFFD1DDED.toInt()
-        ))
-
         val statusCard = card(PANEL)
         root.addView(statusCard, marginParams(bottom = 16))
         statusCard.addView(label("СОСТОЯНИЕ ПОДКЛЮЧЕНИЯ", 10f, MUTED, true).apply {
@@ -158,9 +138,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(4))
         }
         statusCard.addView(stateText)
-        detailText = label("Автовыбор готов к запуску.", 13f, MUTED)
+        detailText = label("Нажмите кнопку для подключения.", 13f, MUTED)
         statusCard.addView(detailText)
-        serverText = label("Режим: автоматический выбор", 12f, ICE, true).apply {
+        serverText = label("Сервер: автоматически", 12f, ICE, true).apply {
             setPadding(0, dp(12), 0, 0)
         }
         statusCard.addView(serverText)
@@ -195,7 +175,7 @@ class MainActivity : Activity() {
         stats.addView(label("ПОДПИСКИ", 10f, MUTED, true).apply {
             letterSpacing = 0.10f
         })
-        nodesText = label("Загруженных узлов: 0", 18f, WHITE, true).apply {
+        nodesText = label("Серверов: 0", 18f, WHITE, true).apply {
             setPadding(0, dp(7), 0, dp(3))
         }
         stats.addView(nodesText)
@@ -229,11 +209,11 @@ class MainActivity : Activity() {
         diagnosticButton.setOnClickListener { runDiagnostics() }
 
         root.addView(label(
-            "Узлы не выбираются вручную. Приложение проверяет задержку, валидность конфигурации и доступ к интернету через туннель.",
+            "Сервер выбирается автоматически. При сбое выполняется переход к следующему.",
             11f, MUTED
         ))
         root.addView(label(
-            "Подписки используют сторонние серверы. Подключайтесь только к источникам, которым доверяете.",
+            "Серверы предоставлены внешними источниками.",
             11f, MUTED
         ).apply { setPadding(0, dp(10), 0, 0) })
         root.addView(label(
@@ -342,14 +322,23 @@ class MainActivity : Activity() {
             try {
                 var candidates = ConnectionStore.loadSubscriptionCandidates(this)
                 if (candidates.isEmpty()) {
-                    val refresh = SubscriptionManager.refresh(this)
-                    candidates = ConnectionStore.loadSubscriptionCandidates(this)
-                    publish("Добавлено узлов: ${refresh.added}.")
+                    val waitedForRefresh = refreshingSubscriptions
+                    if (waitedForRefresh) {
+                        val deadline = System.currentTimeMillis() + 20_000L
+                        while (refreshingSubscriptions && !cancelRequested &&
+                            System.currentTimeMillis() < deadline
+                        ) Thread.sleep(200L)
+                        candidates = ConnectionStore.loadSubscriptionCandidates(this)
+                    } else {
+                        val refresh = SubscriptionManager.refresh(this)
+                        candidates = ConnectionStore.loadSubscriptionCandidates(this)
+                        publish("Добавлено серверов: ${refresh.added}.")
+                    }
                 }
                 val ranked = SubscriptionManager.rankCandidates(candidates.take(250))
                 val ordered = if (ranked.isNotEmpty()) ranked else candidates.take(30)
                 if (ordered.isEmpty()) {
-                    publish("В подписках не найдено поддерживаемых конфигураций.")
+                    publish("Нет доступных серверов")
                     return@execute
                 }
 
@@ -390,7 +379,7 @@ class MainActivity : Activity() {
                             break
                         }
                         connected = true
-                        publish("Подключено. Автовыбранный узел работает.")
+                        publish("Подключено")
                         break
                     }
 
@@ -400,9 +389,9 @@ class MainActivity : Activity() {
 
                 if (cancelRequested) {
                     AutoVlessVpnService.stop(this)
-                    publish("Автоматический подбор остановлен.")
+                    publish("Подбор остановлен")
                 } else if (!connected) {
-                    publish("Не удалось подтвердить интернет через проверенные узлы. Попробуйте обновить подписки позже.")
+                    publish("Подключение не удалось. Обновите подписки и попробуйте снова.")
                     AutoVlessVpnService.stop(this)
                 }
             } catch (e: Exception) {
@@ -455,29 +444,45 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSubscriptions(showToast: Boolean) {
-        if (busy) return
-        busy = true
-        selectingAutomatically = false
-        setButtonsEnabled(false)
-        setDetails("Загружаю источники подписок…")
-        executor.execute {
+        if (refreshingSubscriptions) return
+        refreshingSubscriptions = true
+        runOnUiThread {
+            refreshButton.isEnabled = false
+            refreshButton.alpha = 0.55f
+            lastRefreshText.text = "Обновление источников…"
+        }
+
+        subscriptionExecutor.execute {
+            var result: RefreshResult? = null
+            var errorMessage: String? = null
             try {
-                val result = SubscriptionManager.refresh(this)
-                publish(
-                    "Проверено источников: ${result.checkedSources}/${SubscriptionManager.sources.size}. " +
-                        "Новых узлов: ${result.added}. Всего: ${result.total}. Ошибки строк: ${result.errors}."
-                )
-                if (showToast) runOnUiThread {
-                    android.widget.Toast.makeText(
-                        this,
-                        "Подписки обновлены: +${result.added}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
+                result = SubscriptionManager.refresh(this)
             } catch (e: Exception) {
-                publish("Не удалось обновить подписки: ${e.message ?: "ошибка сети"}")
+                errorMessage = e.message ?: "ошибка сети"
             } finally {
-                finishBusy()
+                refreshingSubscriptions = false
+                runOnUiThread {
+                    refreshButton.isEnabled = !busy
+                    refreshButton.alpha = if (busy) 0.55f else 1f
+                    if (result != null) {
+                        nodesText.text = "Серверов: ${result.total}"
+                        lastRefreshText.text = lastRefreshSummary()
+                        if (showToast) {
+                            android.widget.Toast.makeText(
+                                this, "Добавлено: ${result.added}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
+                        lastRefreshText.text = "Не удалось обновить источники"
+                        if (showToast) {
+                            android.widget.Toast.makeText(
+                                this, "Ошибка обновления: ${errorMessage ?: "сеть недоступна"}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
             }
         }
     }
@@ -496,7 +501,7 @@ class MainActivity : Activity() {
         runOnUiThread {
             detailText.text = message
             updateStatus()
-            nodesText.text = "Загруженных узлов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
+            updateNodeCount()
         }
     }
 
@@ -509,8 +514,8 @@ class MainActivity : Activity() {
     }
 
     private fun setButtonsEnabled(enabled: Boolean) {
-        refreshButton.isEnabled = enabled
-        refreshButton.alpha = if (enabled) 1f else 0.55f
+        refreshButton.isEnabled = enabled && !refreshingSubscriptions
+        refreshButton.alpha = if (enabled && !refreshingSubscriptions) 1f else 0.55f
         diagnosticButton.isEnabled = enabled && !diagnosticRunning
         diagnosticButton.alpha = if (enabled && !diagnosticRunning) 1f else 0.55f
         connectButton.isEnabled = true
@@ -550,15 +555,15 @@ class MainActivity : Activity() {
                 stateText.text = "Подключено"
                 val id = VpnStatus.activeConnectionId.value
                 val node = id?.let { ConnectionStore.find(this, it) }
-                serverText.text = "Рабочий узел: ${node?.name ?: "автоматически выбран"}"
+                serverText.text = "Сервер: ${node?.name ?: "автоматически выбран"}"
             }
             VpnConnectionState.CONNECTING -> {
                 stateText.text = "Подключаюсь…"
-                serverText.text = "Режим: автоматический выбор"
+                serverText.text = "Сервер: автоматически"
             }
             VpnConnectionState.ERROR -> {
                 stateText.text = "Ошибка соединения"
-                serverText.text = "Режим: повторный автовыбор"
+                serverText.text = "Повторный выбор сервера"
             }
             VpnConnectionState.DISCONNECTED -> {
                 stateText.text = "Отключено"
@@ -572,8 +577,13 @@ class MainActivity : Activity() {
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
         }
-        nodesText.text = "Загруженных узлов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
         if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
+    }
+
+    private fun updateNodeCount() {
+        if (::nodesText.isInitialized) {
+            nodesText.text = "Серверов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
+        }
     }
 
     private val statusTicker = object : Runnable {
@@ -671,6 +681,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacks(statusTicker)
         executor.shutdownNow()
+        subscriptionExecutor.shutdownNow()
         super.onDestroy()
     }
 }

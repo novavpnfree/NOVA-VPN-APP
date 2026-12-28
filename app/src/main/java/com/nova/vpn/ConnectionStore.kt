@@ -6,6 +6,12 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
+data class ImportedConnectionInput(
+    val link: String,
+    val source: String,
+    val displayName: String
+)
+
 object ConnectionStore {
     private const val PREFS = "nova_connections"
     private const val KEY = "items"
@@ -34,21 +40,34 @@ object ConnectionStore {
     fun loadSubscriptionCandidates(context: Context): List<SavedConnection> =
         loadAll(context).filter { it.source != "manual" }
 
+    @Synchronized
+    fun addImportedBatch(context: Context, imports: List<ImportedConnectionInput>): Int {
+        if (imports.isEmpty()) return 0
+        val current = loadAll(context).takeLast(6000)
+        val known = HashSet<String>(current.size + imports.size)
+        current.forEach { known.add(fingerprint(it.link)) }
+        val additions = ArrayList<SavedConnection>()
+
+        for (input in imports) {
+            val cleanLink = input.link.trim()
+            if (cleanLink.isEmpty() || !known.add(fingerprint(cleanLink))) continue
+            additions += SavedConnection(
+                id = UUID.randomUUID().toString(),
+                name = input.displayName.ifBlank { "Импортированный сервер" },
+                link = cleanLink,
+                source = input.source
+            )
+        }
+        if (additions.isNotEmpty()) save(context, (current + additions).takeLast(6000))
+        return additions.size
+    }
+
     fun addImported(context: Context, link: String, source: String, displayName: String): Boolean {
         val profile = ConnectionProfileParser.parse(link)
-        val cleanLink = link.trim()
-        val fingerprint = fingerprint(cleanLink)
-        val current = loadAll(context)
-        if (current.any { fingerprint(it.link) == fingerprint }) return false
-
-        val item = SavedConnection(
-            id = UUID.randomUUID().toString(),
-            name = displayName.ifBlank { profile.name?.ifBlank { null } ?: "${profile.protocol.displayName} · ${profile.host}" },
-            link = cleanLink,
-            source = source
-        )
-        save(context, current + item)
-        return true
+        val name = displayName.ifBlank {
+            profile.name?.ifBlank { null } ?: "${profile.protocol.displayName} · ${profile.host}"
+        }
+        return addImportedBatch(context, listOf(ImportedConnectionInput(link, source, name))) > 0
     }
 
     fun addManual(context: Context, link: String, name: String = "Импортированный сервер"): SavedConnection {
