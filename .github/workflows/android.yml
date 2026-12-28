@@ -23,6 +23,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android 37 platform
+        run: sdkmanager "platforms;android-37"
 
       - name: Build debug APK
         run: ./gradlew --no-daemon :app:assembleDebug
@@ -42,5 +47,5 @@ jobs:
           TAG="beta-${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
             --title "NOVA VPN Beta ${GITHUB_RUN_NUMBER}" \
-            --notes "Beta APK. Подписан временным Android debug-ключом: при установке следующей сборки может потребоваться удалить предыдущую версию." \
+            --notes "Beta APK. Подписан временным Android debug-ключом: для установки следующей сборки может потребоваться удалить предыдущую версию." \
             --prerelease
