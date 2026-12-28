@@ -22,7 +22,7 @@ data class RefreshResult(
 
 object SubscriptionManager {
     private const val TAG = "NOVA-Subscriptions"
-    private const val MAX_SOURCE_BYTES = 4 * 1024 * 1024
+    private const val MAX_SOURCE_BYTES = 12 * 1024 * 1024
 
     val sources = listOf(
         SubscriptionSource("Pizduk sub", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/main/suB.auto2"),
@@ -32,7 +32,10 @@ object SubscriptionManager {
         SubscriptionSource("Pizduk whitelist", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl"),
         SubscriptionSource("Pizduk whitelist auto2", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2"),
         SubscriptionSource("V2RayAggregator", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
-        SubscriptionSource("NoMoreWalls", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt")
+        SubscriptionSource("NoMoreWalls", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"),
+        SubscriptionSource("Ermaozi", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"),
+        SubscriptionSource("TS-SF Fly", "https://raw.githubusercontent.com/ts-sf/fly/main/v2"),
+        SubscriptionSource("Leon406 SubCrawler", "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/v2")
     )
 
     fun refresh(context: Context): RefreshResult {
@@ -53,6 +56,10 @@ object SubscriptionManager {
                 links.forEach { link ->
                     try {
                         val profile = ConnectionProfileParser.parse(link)
+                        if (isLocalEndpoint(profile.host)) {
+                            errors++
+                            return@forEach
+                        }
                         val nodeName = profile.name?.takeIf { it.isNotBlank() }
                             ?: "${profile.protocol.displayName} · ${profile.host}"
                         if (ConnectionStore.addImported(context, link, source.name, nodeName)) added++
@@ -141,6 +148,19 @@ object SubscriptionManager {
             .toList()
     }
 
+    private fun isLocalEndpoint(host: String): Boolean {
+        val value = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+        if (value == "localhost" || value.endsWith(".localhost") ||
+            value == "::1" || value == "0.0.0.0" || value == "::"
+        ) return true
+        if (value.startsWith("127.") || value.startsWith("10.") ||
+            value.startsWith("192.168.") || value.startsWith("169.254.")
+        ) return true
+        val match = Regex("^172\\.(\\d+)\\.").find(value)
+        val second = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return second != null && second in 16..31
+    }
+
     fun rankCandidates(
         candidates: List<SavedConnection>,
         protectSocket: ((Socket) -> Boolean)? = null
@@ -148,8 +168,8 @@ object SubscriptionManager {
         if (candidates.isEmpty()) return emptyList()
         val pool = Executors.newFixedThreadPool(12)
         return try {
-            val tasks = candidates.map { candidate ->
-                Callable {
+            val tasks: List<Callable<Pair<SavedConnection, Int>?>> = candidates.map { candidate ->
+                Callable<Pair<SavedConnection, Int>?> {
                     val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
                         ?: return@Callable null
                     var socket: Socket? = null
@@ -167,9 +187,10 @@ object SubscriptionManager {
                     }
                 }
             }
-            tasks.mapNotNull { task -> runCatching { task.get(4, TimeUnit.SECONDS) }.getOrNull() }
-                .sortedBy { it.second }
-                .map { it.first }
+            val results: List<Pair<SavedConnection, Int>> = tasks.mapNotNull { task ->
+                runCatching { task.get(4, TimeUnit.SECONDS) }.getOrNull()
+            }
+            results.sortedBy { it.second }.map { it.first }
         } finally {
             pool.shutdownNow()
         }

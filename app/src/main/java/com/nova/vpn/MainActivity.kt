@@ -2,17 +2,21 @@ package com.nova.vpn
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,7 +31,8 @@ class MainActivity : Activity() {
     private lateinit var detailText: TextView
     private lateinit var nodesText: TextView
     private lateinit var serverText: TextView
-    private lateinit var connectButton: Button
+    private lateinit var connectButton: FrameLayout
+    private lateinit var connectButtonLabel: TextView
     private lateinit var refreshButton: Button
     private var busy = false
 
@@ -49,6 +54,7 @@ class MainActivity : Activity() {
         SubscriptionRefreshScheduler.schedule(this)
         updateStatus()
         handler.post(statusTicker)
+        requestBackgroundOperationAccess()
         if (SubscriptionManager.lastRefresh(this) == 0L ||
             System.currentTimeMillis() - SubscriptionManager.lastRefresh(this) > 55 * 60 * 1000L
         ) {
@@ -93,9 +99,22 @@ class MainActivity : Activity() {
         serverText.setPadding(0, dp(14), 0, 0)
         card.addView(serverText)
 
-        connectButton = button("ПОДКЛЮЧИТЬ АВТОМАТИЧЕСКИ", PURPLE)
-        root.addView(connectButton, marginParams(bottom = 10))
-        connectButton.setOnClickListener { requestVpnPermission() }
+        connectButton = createConnectionOrb()
+        root.addView(
+            connectButton,
+            LinearLayout.LayoutParams(dp(196), dp(196)).apply {
+                gravity = Gravity.CENTER
+                bottomMargin = dp(16)
+            }
+        )
+        connectButton.setOnClickListener {
+            if (VpnStatus.state.value == VpnConnectionState.CONNECTED) {
+                AutoVlessVpnService.stop(this)
+                setDetails("Отключаю VPN…")
+            } else {
+                requestVpnPermission()
+            }
+        }
 
         val disconnect = button("ОТКЛЮЧИТЬ", 0xFF30283F.toInt())
         root.addView(disconnect, marginParams(bottom = 18))
@@ -115,15 +134,21 @@ class MainActivity : Activity() {
             setPadding(0, dp(7), 0, dp(2))
         }
         stats.addView(nodesText)
-        stats.addView(label("8 заданных источников · обновление каждый час", 12f, MUTED))
+        stats.addView(label("${SubscriptionManager.sources.size} источников · обновление каждый час", 12f, MUTED))
 
-        refreshButton = button("ОБНОВИТЬ 8 ПОДПИСОК", 0xFF302448.toInt())
+        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ", 0xFF302448.toInt())
         root.addView(refreshButton, marginParams(bottom = 10))
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
 
         val nodesButton = button("СПИСОК СЕРВЕРОВ", 0xFF302448.toInt())
         root.addView(nodesButton, marginParams(bottom = 20))
         nodesButton.setOnClickListener { showServers() }
+
+        val settingsButton = button("НАСТРОЙКИ СЕТИ И МАРШРУТИЗАЦИИ", 0xFF302448.toInt())
+        root.addView(settingsButton, marginParams(bottom = 16))
+        settingsButton.setOnClickListener {
+            startActivity(Intent(this, NetworkSettingsActivity::class.java))
+        }
 
         root.addView(label(
             "Автовыбор сначала сравнивает TCP-отклик серверов, затем проверяет реальный доступ в интернет через туннель. При двух неудачных проверках подряд приложение ищет замену.",
@@ -182,7 +207,14 @@ class MainActivity : Activity() {
                     publish("Проверяю сервер ${index + 1}/${ordered.size}: ${candidate.name}")
                     val config = try {
                         val profile = ConnectionProfileParser.parse(candidate.link)
-                        ConnectionConfigBuilder.build(profile)
+                        val rawConfig = ConnectionConfigBuilder.build(
+                            profile,
+                            RoutingSettingsStore.load(this)
+                        )
+                        NetworkConfigTransformer.apply(
+                            rawConfig,
+                            NetworkSettingsStore.load(this)
+                        )
                     } catch (e: Exception) {
                         continue
                     }
@@ -259,7 +291,7 @@ class MainActivity : Activity() {
         if (busy) return
         busy = true
         setButtonsEnabled(false)
-        setDetails("Загружаю восемь источников подписок…")
+        setDetails("Загружаю все источники подписок…")
         executor.execute {
             try {
                 val result = SubscriptionManager.refresh(this)
@@ -280,7 +312,7 @@ class MainActivity : Activity() {
         if (nodes.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Серверы")
-                .setMessage("Список пуст. Нажмите «Обновить 8 подписок».")
+                .setMessage("Список пуст. Нажмите «Обновить подписки».")
                 .setPositiveButton("OK", null)
                 .show()
             return
@@ -327,6 +359,32 @@ class MainActivity : Activity() {
         refreshButton.alpha = if (enabled) 1f else 0.6f
     }
 
+    private fun requestBackgroundOperationAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            BackgroundAccessHelper.requestNotificationPermission(this, 702)
+        } else {
+            handler.postDelayed({
+                BackgroundAccessHelper.requestBatteryExemption(this)
+            }, 900L)
+        }
+    }
+
+    @Deprecated("Compatibility callback for Android 13+ notification permission")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 702) {
+            handler.postDelayed({
+                BackgroundAccessHelper.requestBatteryExemption(this)
+            }, 500L)
+        }
+    }
+
     private fun updateStatus() {
         if (!::stateText.isInitialized) return
         when (VpnStatus.state.value) {
@@ -342,6 +400,12 @@ class MainActivity : Activity() {
                 stateText.text = "Отключено"
                 serverText.text = "Сервер: не выбран"
             }
+        }
+        connectButtonLabel.text = when (VpnStatus.state.value) {
+            VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ"
+            VpnConnectionState.CONNECTING -> "ПОДБОР…"
+            VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
+            VpnConnectionState.DISCONNECTED -> "ПОДКЛЮЧИТЬ"
         }
         nodesText.text = "Загруженных узлов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
     }
@@ -361,6 +425,48 @@ class MainActivity : Activity() {
             if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.START
         }
+
+    private fun createConnectionOrb(): FrameLayout {
+        val outer = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF211638.toInt())
+                setStroke(dp(2), 0xFFB59AFF.toInt())
+            }
+            elevation = dp(12).toFloat()
+        }
+        val inner = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFB18CFF.toInt(), 0xFF6D28D9.toInt(), 0xFF4C1D95.toInt())
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), 0xFFE6D9FF.toInt())
+            }
+        }
+        connectButtonLabel = TextView(this).apply {
+            text = "ПОДКЛЮЧИТЬ"
+            textSize = 17f
+            letterSpacing = 0.04f
+            gravity = Gravity.CENTER
+            setTextColor(WHITE)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        inner.addView(
+            connectButtonLabel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        outer.addView(
+            inner,
+            FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER)
+        )
+        return outer
+    }
 
     private fun button(text: String, color: Int) =
         Button(this).apply {

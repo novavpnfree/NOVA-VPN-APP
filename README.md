@@ -25,6 +25,13 @@ A TCP handshake is only a preliminary latency check; it does not prove that prox
 7. V2RayAggregator — https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt
 8. NoMoreWalls — https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt
 
+## Network settings
+
+- IPv4 and IPv6 can be enabled independently; at least one family must stay enabled.
+- App split tunneling: selected apps through VPN or selected apps direct.
+- Domain split routing: selected domains through VPN or selected domains direct.
+- The app requests notification permission and offers the Android battery-optimization exemption prompt for more reliable background operation.
+
 ## Build
 
 Requires JDK 17, Android SDK Platform 36 and Gradle 9.5.0.

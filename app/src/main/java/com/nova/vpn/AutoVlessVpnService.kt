@@ -695,10 +695,11 @@ class AutoVlessVpnService :
             )
         }
 
+        val familySettings = NetworkSettingsStore.load(this)
         val builder =
             Builder()
                 .setSession(
-                    "Pingwin"
+                    "NOVA VPN"
                 )
                 .setMtu(
                     options.mtu
@@ -711,10 +712,12 @@ class AutoVlessVpnService :
             val address =
                 ipv4.next()
 
-            builder.addAddress(
-                address.address(),
-                address.prefix()
-            )
+            if (familySettings.ipv4Enabled) {
+                builder.addAddress(
+                    address.address(),
+                    address.prefix()
+                )
+            }
         }
 
         val ipv6 =
@@ -724,67 +727,51 @@ class AutoVlessVpnService :
             val address =
                 ipv6.next()
 
-            builder.addAddress(
-                address.address(),
-                address.prefix()
-            )
+            if (familySettings.ipv6Enabled) {
+                builder.addAddress(
+                    address.address(),
+                    address.prefix()
+                )
+            }
         }
 
         if (
             options.autoRoute
         ) {
 
-            val ipv4Routes =
-                options.inet4RouteRange
-
-            if (
-                ipv4Routes.hasNext()
-            ) {
-
-                while (
-                    ipv4Routes.hasNext()
-                ) {
-                    val route =
-                        ipv4Routes.next()
-
-                    builder.addRoute(
-                        route.address(),
-                        route.prefix()
-                    )
+            val ipv4Routes = options.inet4RouteRange
+            var hasIpv4Route = false
+            while (ipv4Routes.hasNext()) {
+                val route = ipv4Routes.next()
+                if (familySettings.ipv4Enabled) {
+                    builder.addRoute(route.address(), route.prefix())
+                    hasIpv4Route = true
                 }
-
-            } else {
-
-                builder.addRoute(
-                    "0.0.0.0",
-                    0
-                )
+            }
+            if (familySettings.ipv4Enabled && !hasIpv4Route) {
+                builder.addRoute("0.0.0.0", 0)
             }
 
-            val ipv6Routes =
-                options.inet6RouteRange
-
-            if (
-                ipv6Routes.hasNext()
-            ) {
-
-                while (
-                    ipv6Routes.hasNext()
-                ) {
-                    val route =
-                        ipv6Routes.next()
-
-                    builder.addRoute(
-                        route.address(),
-                        route.prefix()
-                    )
+            val ipv6Routes = options.inet6RouteRange
+            var hasIpv6Route = false
+            while (ipv6Routes.hasNext()) {
+                val route = ipv6Routes.next()
+                if (familySettings.ipv6Enabled) {
+                    builder.addRoute(route.address(), route.prefix())
+                    hasIpv6Route = true
                 }
+            }
+            if (familySettings.ipv6Enabled && !hasIpv6Route) {
+                builder.addRoute("::", 0)
             }
         }
 
-        builder.addDnsServer(
-            "1.1.1.1"
-        )
+        if (familySettings.ipv4Enabled) {
+            builder.addDnsServer("1.1.1.1")
+        }
+        if (familySettings.ipv6Enabled) {
+            builder.addDnsServer("2606:4700:4700::1111")
+        }
 
         AppRoutingConfigurator.apply(
             this,
@@ -1614,7 +1601,14 @@ class AutoVlessVpnService :
         for (candidate in ranked) {
             try {
                 val profile = ConnectionProfileParser.parse(candidate.link)
-                val config = ConnectionConfigBuilder.build(profile)
+                val rawConfig = ConnectionConfigBuilder.build(
+                    profile,
+                    RoutingSettingsStore.load(this)
+                )
+                val config = NetworkConfigTransformer.apply(
+                    rawConfig,
+                    NetworkSettingsStore.load(this)
+                )
                 if (LibboxValidator.validate(config).isFailure) continue
                 val server = commandServer ?: return
                 server.startOrReloadService(config, OverrideOptions())

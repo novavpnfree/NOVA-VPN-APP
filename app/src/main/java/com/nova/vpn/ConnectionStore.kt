@@ -72,7 +72,7 @@ object ConnectionStore {
 
     private fun save(context: Context, items: List<SavedConnection>) {
         val json = JSONArray()
-        items.takeLast(2500).forEach { item ->
+        items.takeLast(6000).forEach { item ->
             json.put(
                 JSONObject()
                     .put("id", item.id)
