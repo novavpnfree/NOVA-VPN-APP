@@ -37,13 +37,26 @@ object ConnectionStore {
         }.getOrDefault(emptyList())
     }
 
-    fun loadSubscriptionCandidates(context: Context): List<SavedConnection> =
-        loadAll(context).filter { it.source != "manual" }
+    @Synchronized
+    fun loadSubscriptionCandidates(context: Context): List<SavedConnection> {
+        val allowedSources = SubscriptionManager.sources.mapTo(HashSet()) { it.name }
+        val all = loadAll(context)
+        val retained = all.filter { it.source == "manual" || it.source in allowedSources }
+        if (retained.size != all.size) save(context, retained)
+        return retained.filter { it.source in allowedSources }
+    }
 
     @Synchronized
     fun addImportedBatch(context: Context, imports: List<ImportedConnectionInput>): Int {
-        if (imports.isEmpty()) return 0
-        val current = loadAll(context).takeLast(6000)
+        val allowedSources = SubscriptionManager.sources.mapTo(HashSet()) { it.name }
+        val all = loadAll(context)
+        val current = all
+            .filter { it.source == "manual" || it.source in allowedSources }
+            .takeLast(6000)
+        if (imports.isEmpty()) {
+            if (current.size != all.size) save(context, current)
+            return 0
+        }
         val known = HashSet<String>(current.size + imports.size)
         current.forEach { known.add(fingerprint(it.link)) }
         val additions = ArrayList<SavedConnection>()

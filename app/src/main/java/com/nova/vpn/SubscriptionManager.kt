@@ -25,17 +25,18 @@ object SubscriptionManager {
     private const val MAX_SOURCE_BYTES = 12 * 1024 * 1024
 
     val sources = listOf(
-        SubscriptionSource("Pizduk sub", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/main/suB.auto2"),
-        SubscriptionSource("VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt"),
-        SubscriptionSource("Pozor", "https://pozor.bond/sub/8ka8lwpfuf8r"),
-        SubscriptionSource("Free Nodes", "https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub"),
-        SubscriptionSource("Pizduk whitelist", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl"),
-        SubscriptionSource("Pizduk whitelist auto2", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2"),
-        SubscriptionSource("V2RayAggregator", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
-        SubscriptionSource("NoMoreWalls", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"),
-        SubscriptionSource("Ermaozi", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"),
-        SubscriptionSource("TS-SF Fly", "https://raw.githubusercontent.com/ts-sf/fly/main/v2"),
-        SubscriptionSource("Leon406 SubCrawler", "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/v2")
+        SubscriptionSource(
+            "NOVA VPN · Happ",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/happ.txt"
+        ),
+        SubscriptionSource(
+            "NOVA VPN · Real",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn"
+        ),
+        SubscriptionSource(
+            "NOVA VPN BS",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs"
+        )
     )
 
     private data class DownloadedSource(

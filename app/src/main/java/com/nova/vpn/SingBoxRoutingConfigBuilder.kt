@@ -9,6 +9,13 @@ object SingBoxRoutingConfigBuilder {
             return """
                 {
                   "auto_detect_interface": true,
+                  "default_domain_resolver": "local",
+                  "rules": [
+                    {
+                      "protocol": ["dns"],
+                      "action": "hijack-dns"
+                    }
+                  ],
                   "final": "proxy"
                 }
             """.trimIndent()
@@ -53,6 +60,14 @@ object SingBoxRoutingConfigBuilder {
 
         val rules =
             mutableListOf<String>()
+
+        rules +=
+            """
+                {
+                  "protocol": ["dns"],
+                  "action": "hijack-dns"
+                }
+            """.trimIndent()
 
         rules +=
             """
@@ -144,6 +159,7 @@ object SingBoxRoutingConfigBuilder {
         return """
             {
               "auto_detect_interface": true,
+              "default_domain_resolver": "local",
               "rules": [
 $rulesJson
               ],

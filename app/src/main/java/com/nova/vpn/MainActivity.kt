@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
@@ -21,19 +22,16 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val diagnosticExecutor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
-    private val connectivityExecutor = Executors.newFixedThreadPool(2)
     private var connectionPulse: AnimatorSet? = null
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var stateText: TextView
@@ -63,8 +61,6 @@ class MainActivity : Activity() {
         private const val MAX_AUTOPICK_CANDIDATES = 300
         private const val MAX_RANK_CANDIDATES = 100
         private const val VPN_START_TIMEOUT_MS = 18_000L
-        private const val CONNECTIVITY_PROBE_TIMEOUT_MS = 7_500L
-        private const val CONNECTIVITY_ENDPOINT_TIMEOUT_MS = 5_000
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -168,20 +164,7 @@ class MainActivity : Activity() {
             }
         )
         connectButton.setOnClickListener {
-            when {
-                selectingAutomatically -> {
-                    cancelRequested = true
-                    AutoVlessVpnService.stop(this)
-                    setDetails("Останавливаю автоматический подбор…")
-                    updateStatus()
-                }
-                VpnStatus.state.value == VpnConnectionState.CONNECTED -> {
-                    AutoVlessVpnService.stop(this)
-                    setDetails("Отключаю VPN…")
-                }
-                busy -> Unit
-                else -> requestVpnPermission()
-            }
+            handleConnectionButtonClick()
         }
 
         val stats = card(PANEL)
@@ -252,54 +235,61 @@ class MainActivity : Activity() {
         diagnosticRunning = true
         diagnosticButton.isEnabled = false
         diagnosticButton.alpha = 0.55f
-        diagnosticText.text = "Проверяю интернет через текущее подключение…"
+        diagnosticText.text = "Проверяю интернет и доступность Telegram…"
 
-        executor.execute {
-            var latencyMs: Long? = null
-            var lastError = "Нет ответа от проверочных адресов"
-            val endpoints = listOf(
-                "https://cp.cloudflare.com/generate_204",
-                "https://connectivitycheck.gstatic.com/generate_204"
-            )
-            for (endpoint in endpoints) {
-                var connection: HttpURLConnection? = null
-                try {
-                    val startedAt = System.currentTimeMillis()
-                    connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000
-                        readTimeout = 5000
-                        requestMethod = "GET"
-                        instanceFollowRedirects = false
-                        useCaches = false
-                    }
-                    val code = connection.responseCode
-                    val elapsed = System.currentTimeMillis() - startedAt
-                    if (code in 200..399) {
-                        latencyMs = elapsed
-                        break
-                    } else {
-                        lastError = "HTTP $code"
-                    }
-                } catch (e: Exception) {
-                    lastError = e.javaClass.simpleName
-                } finally {
-                    connection?.disconnect()
-                }
-            }
-
+        diagnosticExecutor.execute {
+            val result = TunnelConnectivityChecker.check()
             val via = if (VpnStatus.state.value == VpnConnectionState.CONNECTED) {
                 "через VPN"
             } else {
                 "без VPN"
             }
+            val message = when {
+                result.internetAvailable && result.telegramAvailable ->
+                    "Интернет и Telegram доступны · ${result.elapsedMs} мс · $via"
+                result.internetAvailable ->
+                    "Интернет доступен, но Telegram не прошёл проверку · $via"
+                result.telegramAvailable ->
+                    "Telegram отвечает, но общая проверка интернета не прошла · $via"
+                else ->
+                    "Интернет и Telegram не подтвердили доступность · $via"
+            }
             runOnUiThread {
-                diagnosticText.text = latencyMs?.let {
-                    "Интернет доступен · $it мс · проверено $via"
-                } ?: "Проверка не прошла ($lastError). Проверь интернет или VPN."
+                diagnosticText.text = message
                 diagnosticRunning = false
                 diagnosticButton.isEnabled = !busy
                 diagnosticButton.alpha = if (busy) 0.55f else 1f
             }
+        }
+    }
+
+    private fun handleConnectionButtonClick() {
+        connectButton.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        when {
+            selectingAutomatically -> {
+                cancelRequested = true
+                setDetails("Останавливаю автоматический подбор…")
+                animateText(connectButtonLabel, "ОСТАНОВКА…")
+                AutoVlessVpnService.stop(this)
+                updateStatus()
+            }
+            VpnStatus.state.value == VpnConnectionState.CONNECTED -> {
+                setDetails("Отключаю VPN…")
+                animateText(connectButtonLabel, "ОТКЛЮЧАЮ…")
+                AutoVlessVpnService.stop(this)
+                updateStatus()
+            }
+            VpnStatus.state.value == VpnConnectionState.VERIFYING ||
+                VpnStatus.state.value == VpnConnectionState.CONNECTING -> {
+                if (busy) cancelRequested = true
+                setDetails("Останавливаю VPN…")
+                AutoVlessVpnService.stop(this)
+                updateStatus()
+            }
+            busy -> {
+                setDetails("Подбор уже выполняется. Подожди завершения или нажми «Отменить подбор».")
+            }
+            else -> requestVpnPermission()
         }
     }
 
@@ -404,16 +394,25 @@ class MainActivity : Activity() {
                         break
                     }
 
-                    if (checkTunnelInternet()) {
+                    val probe = TunnelConnectivityChecker.check { cancelRequested }
+                    if (probe.ready) {
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)
                             break
                         }
+                        AutoVlessVpnService.confirmConnected(this)
                         connected = true
-                        publish("Подключено")
+                        publish("Подключено · интернет и Telegram проверены")
                         break
                     }
 
+                    val failedService = when {
+                        !probe.internetAvailable && !probe.telegramAvailable ->
+                            "интернет и Telegram"
+                        !probe.internetAvailable -> "интернет"
+                        else -> "Telegram"
+                    }
+                    publish("Узел не прошёл проверку ($failedService), проверяю следующий…")
                     AutoVlessVpnService.stop(this)
                     if (!cancelRequested) waitForVpnStopped(12_000L)
                 }
@@ -454,6 +453,7 @@ class MainActivity : Activity() {
         while (System.nanoTime() < deadline) {
             if (cancelRequested) return false
             when (VpnStatus.state.value) {
+                VpnConnectionState.VERIFYING,
                 VpnConnectionState.CONNECTED -> return true
                 VpnConnectionState.ERROR -> return false
                 else -> Thread.sleep(150L)
@@ -474,47 +474,7 @@ class MainActivity : Activity() {
             VpnStatus.activeConnectionId.value == null
     }
 
-    private fun checkTunnelInternet(): Boolean {
-        val urls = listOf(
-            "https://cp.cloudflare.com/generate_204",
-            "https://connectivitycheck.gstatic.com/generate_204"
-        )
-        val completion = ExecutorCompletionService<Boolean>(connectivityExecutor)
-        val checks = urls.map { endpoint ->
-            completion.submit {
-                var connection: HttpURLConnection? = null
-                try {
-                    if (cancelRequested) return@submit false
-                    connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = CONNECTIVITY_ENDPOINT_TIMEOUT_MS
-                        readTimeout = CONNECTIVITY_ENDPOINT_TIMEOUT_MS
-                        instanceFollowRedirects = false
-                        useCaches = false
-                    }
-                    connection.responseCode in 200..399
-                } catch (_: Exception) {
-                    false
-                } finally {
-                    connection?.disconnect()
-                }
-            }
-        }
 
-        val deadline = System.nanoTime() +
-            TimeUnit.MILLISECONDS.toNanos(CONNECTIVITY_PROBE_TIMEOUT_MS)
-        try {
-            repeat(checks.size) {
-                if (cancelRequested) return false
-                val remaining = deadline - System.nanoTime()
-                if (remaining <= 0L) return false
-                val completed = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: return false
-                if (runCatching { completed.get() }.getOrDefault(false)) return true
-            }
-            return false
-        } finally {
-            checks.forEach { if (!it.isDone) it.cancel(true) }
-        }
-    }
 
     private fun refreshSubscriptions(showToast: Boolean) {
         if (refreshingSubscriptions) return
@@ -602,7 +562,8 @@ class MainActivity : Activity() {
     private fun updateConnectionAnimation() {
         if (!::connectButton.isInitialized || !::connectButtonLabel.isInitialized) return
         val active = selectingAutomatically ||
-            VpnStatus.state.value == VpnConnectionState.CONNECTING
+            VpnStatus.state.value == VpnConnectionState.CONNECTING ||
+            VpnStatus.state.value == VpnConnectionState.VERIFYING
 
         if (active) {
             if (connectionPulse?.isStarted == true) return
@@ -657,6 +618,7 @@ class MainActivity : Activity() {
         diagnosticButton.isEnabled = enabled && !diagnosticRunning
         diagnosticButton.alpha = if (enabled && !diagnosticRunning) 1f else 0.55f
         connectButton.isEnabled = true
+        connectButton.isClickable = true
         connectButton.alpha = 1f
     }
 
@@ -699,6 +661,12 @@ class MainActivity : Activity() {
                 animateText(stateText, "Подключаюсь…")
                 animateText(serverText, "Сервер: автоматически")
             }
+            VpnConnectionState.VERIFYING -> {
+                animateText(stateText, "Проверяю трафик…")
+                val id = VpnStatus.activeConnectionId.value
+                val node = id?.let { ConnectionStore.find(this, it) }
+                animateText(serverText, "Проверяю: ${node?.name ?: "сервер"}")
+            }
             VpnConnectionState.ERROR -> {
                 animateText(stateText, "Ошибка соединения")
                 animateText(serverText, "Повторный выбор сервера")
@@ -711,7 +679,8 @@ class MainActivity : Activity() {
         animateText(connectButtonLabel, when {
             selectingAutomatically -> "ОТМЕНИТЬ\nПОДБОР"
             VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ\nVPN"
-            VpnStatus.state.value == VpnConnectionState.CONNECTING -> "ПОДКЛЮЧЕНИЕ…"
+            VpnStatus.state.value == VpnConnectionState.CONNECTING ||
+                VpnStatus.state.value == VpnConnectionState.VERIFYING -> "ПОДКЛЮЧЕНИЕ…"
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
         })
@@ -831,8 +800,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(statusTicker)
         stopConnectionAnimation()
         executor.shutdownNow()
+        diagnosticExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()
-        connectivityExecutor.shutdownNow()
         super.onDestroy()
     }
 }

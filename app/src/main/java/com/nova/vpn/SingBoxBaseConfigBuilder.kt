@@ -31,8 +31,22 @@ object SingBoxBaseConfigBuilder {
                   {
                     "type": "local",
                     "tag": "local"
+                  },
+                  {
+                    "type": "https",
+                    "tag": "cloudflare-doh",
+                    "server": "1.1.1.1",
+                    "server_port": 443,
+                    "path": "/dns-query",
+                    "tls": {
+                      "enabled": true,
+                      "server_name": "cloudflare-dns.com"
+                    },
+                    "detour": "proxy-out"
                   }
-                ]
+                ],
+                "final": "cloudflare-doh",
+                "strategy": "prefer_ipv4"
               },
               "inbounds": [
                 {

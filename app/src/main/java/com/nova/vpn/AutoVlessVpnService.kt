@@ -39,8 +39,6 @@ import io.nekohasekai.libbox.WIFIState
 import java.io.File
 import java.net.Inet6Address
 import java.net.InetSocketAddress
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.Socket
 import java.util.concurrent.Executors
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
@@ -56,6 +54,7 @@ class AutoVlessVpnService :
 
         private const val ACTION_START = "START"
         private const val ACTION_STOP = "STOP"
+        private const val ACTION_CONFIRM_CONNECTED = "CONFIRM_CONNECTED"
 
         private const val NOTIFICATION_CHANNEL_ID = "autovless_vpn"
         private const val NOTIFICATION_ID = 1001
@@ -87,6 +86,16 @@ class AutoVlessVpnService :
                     action = ACTION_STOP
                 }
 
+            context.startService(intent)
+        }
+
+        fun confirmConnected(context: Context) {
+            val intent = Intent(
+                context,
+                AutoVlessVpnService::class.java
+            ).apply {
+                action = ACTION_CONFIRM_CONNECTED
+            }
             context.startService(intent)
         }
     }
@@ -259,6 +268,12 @@ class AutoVlessVpnService :
                 }
             }
 
+            ACTION_CONFIRM_CONNECTED -> {
+                executor.execute {
+                    confirmVpnConnected()
+                }
+            }
+
             else -> {
                 Log.w(
                     TAG,
@@ -350,24 +365,19 @@ class AutoVlessVpnService :
 
                 DiagnosticLogStore.append(
                     this,
-                    getString(R.string.vpn_log_connected)
+                    "sing-box запущен; проверяю интернет и Telegram"
                 )
 
                 VpnStatus.set(
-                    VpnConnectionState.CONNECTED
+                    VpnConnectionState.VERIFYING
                 )
 
-                if (
-                    !AppVisibility.isForeground()
-                ) {
-                    LauncherIconManager.showGreen(
-                        this
-                    )
+                if (!AppVisibility.isForeground()) {
+                    LauncherIconManager.showBlue(this)
                 }
 
-
                 updateForegroundNotification(
-                    getString(R.string.vpn_service_running)
+                    "Проверяю интернет и Telegram…"
                 )
                 startHealthMonitor()
 
@@ -394,6 +404,18 @@ class AutoVlessVpnService :
                 isStarting = false
             }
         }
+    }
+
+    private fun confirmVpnConnected() {
+        if (commandServer == null) return
+        if (VpnStatus.state.value != VpnConnectionState.VERIFYING &&
+            VpnStatus.state.value != VpnConnectionState.CONNECTED
+        ) return
+
+        VpnStatus.set(VpnConnectionState.CONNECTED)
+        LauncherIconManager.showGreen(this)
+        updateForegroundNotification(getString(R.string.vpn_service_running))
+        DiagnosticLogStore.append(this, "Интернет и Telegram прошли проверку")
     }
 
     private fun releaseVpnResources() {
@@ -1569,35 +1591,15 @@ class AutoVlessVpnService :
         healthFailures = 0
     }
 
-    private fun checkTunnelInternet(): Boolean {
-        val endpoints = listOf(
-            "https://cp.cloudflare.com/generate_204",
-            "https://connectivitycheck.gstatic.com/generate_204"
-        )
-        for (endpoint in endpoints) {
-            var connection: HttpURLConnection? = null
-            try {
-                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4500
-                    readTimeout = 4500
-                    instanceFollowRedirects = false
-                    useCaches = false
-                }
-                if (connection.responseCode in 200..399) return true
-            } catch (_: Exception) {
-                // Test the alternate endpoint.
-            } finally {
-                connection?.disconnect()
-            }
-        }
-        return false
-    }
+    private fun checkTunnelInternet(): Boolean =
+        TunnelConnectivityChecker.check().ready
 
     private fun switchToNextSubscriptionNode() {
         val activeId = VpnStatus.activeConnectionId.value
         val candidates = ConnectionStore.loadSubscriptionCandidates(this)
             .filterNot { it.id == activeId }
         val ranked = SubscriptionManager.rankCandidates(candidates.take(250), ::protect)
+        VpnStatus.set(VpnConnectionState.VERIFYING)
         for (candidate in ranked) {
             try {
                 val profile = ConnectionProfileParser.parse(candidate.link)
