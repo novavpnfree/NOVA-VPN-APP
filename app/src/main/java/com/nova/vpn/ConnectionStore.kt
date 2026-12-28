@@ -15,6 +15,7 @@ data class ImportedConnectionInput(
 object ConnectionStore {
     private const val PREFS = "nova_connections"
     private const val KEY = "items"
+    private const val KEY_LAST_SUCCESSFUL_ID = "last_successful_id"
 
     fun loadAll(context: Context): List<SavedConnection> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
@@ -46,6 +47,17 @@ object ConnectionStore {
         val retained = current.filter { it.source == "manual" || it.source in allowedSources }
         if (retained.size != current.size) save(context, retained)
         return retained.filter { it.source in allowedSources }
+    }
+
+    fun lastSuccessfulId(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_SUCCESSFUL_ID, null)
+
+    fun rememberSuccessful(context: Context, connectionId: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_SUCCESSFUL_ID, connectionId)
+            .apply()
     }
 
     @Synchronized

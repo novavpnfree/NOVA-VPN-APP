@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         private const val WHITE = 0xFFF3F7FF.toInt()
         private const val MUTED = 0xFF9EACC2.toInt()
         private const val MAX_AUTOPICK_CANDIDATES = 300
-        private const val MAX_RANK_CANDIDATES = 100
+        private const val MAX_RANK_CANDIDATES = MAX_AUTOPICK_CANDIDATES
         private const val VPN_START_TIMEOUT_MS = 18_000L
     }
 
@@ -338,13 +338,43 @@ class MainActivity : Activity() {
                     }
                 }
                 val candidatePool = spreadCandidates(candidates)
-                val ranked = SubscriptionManager.rankCandidates(
-                    candidatePool.take(MAX_RANK_CANDIDATES)
+                // Probe a whole wave of servers concurrently. TCP-only pings are used
+                // for ordering; UDP-only Hysteria2/TUIC nodes remain available as fallbacks.
+                val pingResults = SubscriptionManager.pingCandidates(
+                    candidatePool.take(MAX_RANK_CANDIDATES),
+                    maxConcurrent = 32,
+                    timeoutMs = 2_600L
                 )
+                val latencyById = pingResults.associate { it.connection.id to it.latencyMs }
+                val lastSuccessfulId = ConnectionStore.lastSuccessfulId(this)
+                val fastestLatency = pingResults.firstOrNull()?.latencyMs ?: Long.MAX_VALUE
+                val rememberedPing = pingResults.firstOrNull {
+                    it.connection.id == lastSuccessfulId
+                }
+                val preferredPings = if (
+                    rememberedPing != null &&
+                    rememberedPing.latencyMs <= fastestLatency + 100L
+                ) {
+                    listOf(rememberedPing) + pingResults.filterNot {
+                        it.connection.id == rememberedPing.connection.id
+                    }
+                } else {
+                    pingResults
+                }
+                val ranked = preferredPings.map { it.connection }
                 val rankedIds = ranked.mapTo(HashSet()) { it.id }
-                // Keep every sampled candidate as a fallback. A TCP ping must never
-                // permanently discard a node that might work after the VPN starts.
-                val ordered = ranked + candidatePool.filterNot { it.id in rankedIds }
+                // Preserve nodes that did not answer a TCP ping: some UDP servers
+                // cannot be judged by a TCP port check but may still establish a tunnel.
+                val fallback = candidatePool.filterNot { it.id in rankedIds }
+                val rememberedFallback = fallback.firstOrNull { it.id == lastSuccessfulId }
+                val ordered = ranked +
+                    listOfNotNull(rememberedFallback) +
+                    fallback.filterNot { it.id == rememberedFallback?.id }
+
+                publish(
+                    "Параллельный пинг: ${pingResults.size} ответивших узлов. " +
+                        "Проверяю самый быстрый сервер первым."
+                )
                 if (ordered.isEmpty()) {
                     publish("Нет доступных серверов")
                     return@execute
@@ -399,8 +429,14 @@ class MainActivity : Activity() {
                             break
                         }
                         AutoVlessVpnService.confirmConnected(this)
+                        ConnectionStore.rememberSuccessful(this, candidate.id)
                         connected = true
-                        publish("Подключено · интернет и Telegram проверены")
+                        val pingLabel = latencyById[candidate.id]?.let { "пинг $it мс" }
+                            ?: "UDP-узел / TCP-пинг недоступен"
+                        publish(
+                            "Подключено · $pingLabel · интернет и Telegram проверены " +
+                                "(${probe.elapsedMs} мс)"
+                        )
                         break
                     }
 
