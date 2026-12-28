@@ -438,7 +438,7 @@ class MainActivity : Activity() {
         )
         val completion = ExecutorCompletionService<Boolean>(connectivityExecutor)
         val checks = urls.map { endpoint ->
-            completion.submit<Boolean> {
+            completion.submit {
                 var connection: HttpURLConnection? = null
                 try {
                     if (cancelRequested) return@submit false
