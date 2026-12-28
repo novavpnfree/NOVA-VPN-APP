@@ -19,6 +19,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -31,6 +34,10 @@ class MainActivity : Activity() {
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
     private lateinit var refreshButton: Button
+    private lateinit var lastRefreshText: TextView
+    private lateinit var diagnosticText: TextView
+    private lateinit var diagnosticButton: Button
+    @Volatile private var diagnosticRunning = false
     @Volatile private var busy = false
     @Volatile private var selectingAutomatically = false
     @Volatile private var cancelRequested = false
@@ -74,13 +81,50 @@ class MainActivity : Activity() {
         scroll.addView(root)
         setContentView(scroll)
 
-        root.addView(label("NOVA VPN", 30f, WHITE, true).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        brand.addView(label("NOVA VPN", 30f, WHITE, true).apply {
             letterSpacing = 0.10f
         })
-        root.addView(label("❄  WINTER EDITION  ·  AUTO SELECT", 10f, ICE, true).apply {
+        brand.addView(label("❄  WINTER EDITION  ·  AUTO SELECT", 10f, ICE, true).apply {
             letterSpacing = 0.12f
             setPadding(0, dp(5), 0, dp(20))
         })
+        header.addView(
+            brand,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val settingsGear = TextView(this).apply {
+            text = "⚙"
+            textSize = 27f
+            gravity = Gravity.CENTER
+            setTextColor(ICE)
+            contentDescription = "Настройки"
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(PANEL)
+                setStroke(dp(1), 0xFF476487.toInt())
+            }
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, NetworkSettingsActivity::class.java))
+            }
+        }
+        header.addView(
+            settingsGear,
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                gravity = Gravity.TOP
+                topMargin = dp(2)
+                marginStart = dp(10)
+            }
+        )
+        root.addView(header, marginParams(bottom = 5))
 
         val winterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -159,16 +203,30 @@ class MainActivity : Activity() {
             "${SubscriptionManager.sources.size} источников · автообновление каждый час",
             12f, MUTED
         ))
+        lastRefreshText = label(lastRefreshSummary(), 11f, MUTED).apply {
+            setPadding(0, dp(7), 0, 0)
+        }
+        stats.addView(lastRefreshText)
 
         refreshButton = button("ОБНОВИТЬ ПОДПИСКИ")
         root.addView(refreshButton, marginParams(bottom = 10))
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
 
-        val settingsButton = button("НАСТРОЙКИ СЕТИ И МАРШРУТИЗАЦИИ")
-        root.addView(settingsButton, marginParams(bottom = 17))
-        settingsButton.setOnClickListener {
-            startActivity(Intent(this, NetworkSettingsActivity::class.java))
+        val diagnostics = card(PANEL)
+        root.addView(diagnostics, marginParams(bottom = 14))
+        diagnostics.addView(label("ДИАГНОСТИКА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
+            letterSpacing = 0.10f
+        })
+        diagnosticText = label(
+            "Проверит доступ к интернету через текущее подключение.",
+            12f, MUTED
+        ).apply {
+            setPadding(0, dp(7), 0, dp(10))
         }
+        diagnostics.addView(diagnosticText)
+        diagnosticButton = button("ПРОВЕРИТЬ СОЕДИНЕНИЕ")
+        diagnostics.addView(diagnosticButton)
+        diagnosticButton.setOnClickListener { runDiagnostics() }
 
         root.addView(label(
             "Узлы не выбираются вручную. Приложение проверяет задержку, валидность конфигурации и доступ к интернету через туннель.",
@@ -178,6 +236,77 @@ class MainActivity : Activity() {
             "Подписки используют сторонние серверы. Подключайтесь только к источникам, которым доверяете.",
             11f, MUTED
         ).apply { setPadding(0, dp(10), 0, 0) })
+        root.addView(label(
+            "NOVA VPN · v${BuildConfig.VERSION_NAME}",
+            10f, MUTED
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, 0)
+        })
+    }
+
+    private fun lastRefreshSummary(): String {
+        val timestamp = SubscriptionManager.lastRefresh(this)
+        if (timestamp <= 0L) return "Последнее обновление: ещё не выполнялось"
+        val formatted = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+            .format(Date(timestamp))
+        return "Последнее обновление: $formatted"
+    }
+
+    private fun runDiagnostics() {
+        if (busy || diagnosticRunning) return
+        diagnosticRunning = true
+        diagnosticButton.isEnabled = false
+        diagnosticButton.alpha = 0.55f
+        diagnosticText.text = "Проверяю интернет через текущее подключение…"
+
+        executor.execute {
+            var latencyMs: Long? = null
+            var lastError = "Нет ответа от проверочных адресов"
+            val endpoints = listOf(
+                "https://cp.cloudflare.com/generate_204",
+                "https://connectivitycheck.gstatic.com/generate_204"
+            )
+            for (endpoint in endpoints) {
+                var connection: HttpURLConnection? = null
+                try {
+                    val startedAt = System.currentTimeMillis()
+                    connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        useCaches = false
+                    }
+                    val code = connection.responseCode
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    if (code in 200..399) {
+                        latencyMs = elapsed
+                        break
+                    } else {
+                        lastError = "HTTP $code"
+                    }
+                } catch (e: Exception) {
+                    lastError = e.javaClass.simpleName
+                } finally {
+                    connection?.disconnect()
+                }
+            }
+
+            val via = if (VpnStatus.state.value == VpnConnectionState.CONNECTED) {
+                "через VPN"
+            } else {
+                "без VPN"
+            }
+            runOnUiThread {
+                diagnosticText.text = latencyMs?.let {
+                    "Интернет доступен · $it мс · проверено $via"
+                } ?: "Проверка не прошла ($lastError). Проверь интернет или VPN."
+                diagnosticRunning = false
+                diagnosticButton.isEnabled = !busy
+                diagnosticButton.alpha = if (busy) 0.55f else 1f
+            }
+        }
     }
 
     private fun requestVpnPermission() {
@@ -382,6 +511,8 @@ class MainActivity : Activity() {
     private fun setButtonsEnabled(enabled: Boolean) {
         refreshButton.isEnabled = enabled
         refreshButton.alpha = if (enabled) 1f else 0.55f
+        diagnosticButton.isEnabled = enabled && !diagnosticRunning
+        diagnosticButton.alpha = if (enabled && !diagnosticRunning) 1f else 0.55f
         connectButton.isEnabled = true
         connectButton.alpha = 1f
     }
@@ -442,6 +573,7 @@ class MainActivity : Activity() {
             else -> "ПОДКЛЮЧИТЬ"
         }
         nodesText.text = "Загруженных узлов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
+        if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
     }
 
     private val statusTicker = object : Runnable {
