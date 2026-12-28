@@ -40,7 +40,7 @@ jobs:
       - name: Create checksums
         run: |
           cd app/build/outputs/apk/release
-          sha256sum *.apk > ../../../../SHA256SUMS.txt
+          sha256sum *.apk > ../../../../../SHA256SUMS.txt
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
