@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.nova.vpn"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.nova.vpn"
