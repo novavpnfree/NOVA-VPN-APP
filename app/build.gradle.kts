@@ -21,6 +21,8 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
+            // Temporary CI signing keeps the first APK installable without repository secrets.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
