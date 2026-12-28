@@ -238,12 +238,10 @@ class MainActivity : Activity() {
         diagnosticText.text = "Проверяю интернет и доступность Telegram…"
 
         diagnosticExecutor.execute {
-            val result = TunnelConnectivityChecker.check()
-            val via = if (VpnStatus.state.value == VpnConnectionState.CONNECTED) {
-                "через VPN"
-            } else {
-                "без VPN"
-            }
+            val vpnActive = VpnStatus.state.value == VpnConnectionState.CONNECTED ||
+                VpnStatus.state.value == VpnConnectionState.VERIFYING
+            val result = TunnelConnectivityChecker.check(throughProxy = vpnActive)
+            val via = if (vpnActive) "через VPN" else "без VPN"
             val message = when {
                 result.internetAvailable && result.telegramAvailable ->
                     "Интернет и Telegram доступны · ${result.elapsedMs} мс · $via"
@@ -394,7 +392,7 @@ class MainActivity : Activity() {
                         break
                     }
 
-                    val probe = TunnelConnectivityChecker.check { cancelRequested }
+                    val probe = TunnelConnectivityChecker.check(isCancelled = { cancelRequested }, throughProxy = true)
                     if (probe.ready) {
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)

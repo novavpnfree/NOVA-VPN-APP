@@ -9,8 +9,13 @@ object SingBoxRoutingConfigBuilder {
             return """
                 {
                   "auto_detect_interface": true,
-                  "default_domain_resolver": "local",
+                  "default_domain_resolver": "dns-primary",
                   "rules": [
+                    {
+                      "inbound": ["healthcheck-in"],
+                      "action": "route",
+                      "outbound": "proxy"
+                    },
                     {
                       "protocol": ["dns"],
                       "action": "hijack-dns"
@@ -64,6 +69,15 @@ object SingBoxRoutingConfigBuilder {
         rules +=
             """
                 {
+                  "inbound": ["healthcheck-in"],
+                  "action": "route",
+                  "outbound": "proxy"
+                }
+            """.trimIndent()
+
+        rules +=
+            """
+                {
                   "protocol": ["dns"],
                   "action": "hijack-dns"
                 }
@@ -72,7 +86,7 @@ object SingBoxRoutingConfigBuilder {
         rules +=
             """
                 {
-                  "ip_cidr": ["1.1.1.1/32"],
+                  "ip_cidr": ["77.88.8.8/32", "77.88.8.1/32"],
                   "action": "route",
                   "outbound": "proxy"
                 }
@@ -159,7 +173,7 @@ object SingBoxRoutingConfigBuilder {
         return """
             {
               "auto_detect_interface": true,
-              "default_domain_resolver": "local",
+              "default_domain_resolver": "dns-primary",
               "rules": [
 $rulesJson
               ],

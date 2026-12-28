@@ -29,23 +29,21 @@ object SingBoxBaseConfigBuilder {
               "dns": {
                 "servers": [
                   {
-                    "type": "local",
-                    "tag": "local"
+                    "type": "udp",
+                    "tag": "dns-primary",
+                    "server": "77.88.8.8",
+                    "server_port": 53,
+                    "detour": "proxy-out"
                   },
                   {
-                    "type": "https",
-                    "tag": "cloudflare-doh",
-                    "server": "1.1.1.1",
-                    "server_port": 443,
-                    "path": "/dns-query",
-                    "tls": {
-                      "enabled": true,
-                      "server_name": "cloudflare-dns.com"
-                    },
+                    "type": "udp",
+                    "tag": "dns-secondary",
+                    "server": "77.88.8.1",
+                    "server_port": 53,
                     "detour": "proxy-out"
                   }
                 ],
-                "final": "cloudflare-doh",
+                "final": "dns-primary",
                 "strategy": "prefer_ipv4"
               },
               "inbounds": [
@@ -58,6 +56,12 @@ object SingBoxBaseConfigBuilder {
                   "auto_route": true,
                   "strict_route": true,
                   "stack": "gvisor"
+                },
+                {
+                  "type": "socks",
+                  "tag": "healthcheck-in",
+                  "listen": "127.0.0.1",
+                  "listen_port": 20809
                 }
               ],
               "outbounds": [

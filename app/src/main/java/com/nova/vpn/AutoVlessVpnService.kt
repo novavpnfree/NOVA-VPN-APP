@@ -788,12 +788,8 @@ class AutoVlessVpnService :
             }
         }
 
-        if (familySettings.ipv4Enabled) {
-            builder.addDnsServer("1.1.1.1")
-        }
-        if (familySettings.ipv6Enabled) {
-            builder.addDnsServer("2606:4700:4700::1111")
-        }
+        builder.addDnsServer("77.88.8.8")
+        builder.addDnsServer("77.88.8.1")
 
         AppRoutingConfigurator.apply(
             this,

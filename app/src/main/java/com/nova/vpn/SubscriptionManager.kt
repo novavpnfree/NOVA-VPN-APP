@@ -25,18 +25,17 @@ object SubscriptionManager {
     private const val MAX_SOURCE_BYTES = 12 * 1024 * 1024
 
     val sources = listOf(
-        SubscriptionSource(
-            "NOVA VPN · Happ",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/happ.txt"
-        ),
-        SubscriptionSource(
-            "NOVA VPN · Real",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn"
-        ),
-        SubscriptionSource(
-            "NOVA VPN BS",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs"
-        )
+        SubscriptionSource("Pizduk sub", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/main/suB.auto2"),
+        SubscriptionSource("VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt"),
+        SubscriptionSource("Pozor", "https://pozor.bond/sub/8ka8lwpfuf8r"),
+        SubscriptionSource("Free Nodes", "https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub"),
+        SubscriptionSource("Pizduk whitelist", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl"),
+        SubscriptionSource("Pizduk whitelist auto2", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2"),
+        SubscriptionSource("V2RayAggregator", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt"),
+        SubscriptionSource("NoMoreWalls", "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt"),
+        SubscriptionSource("Ermaozi", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt"),
+        SubscriptionSource("TS-SF Fly", "https://raw.githubusercontent.com/ts-sf/fly/main/v2"),
+        SubscriptionSource("Leon406 SubCrawler", "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/v2")
     )
 
     private data class DownloadedSource(
@@ -187,41 +186,19 @@ object SubscriptionManager {
         protectSocket: ((Socket) -> Boolean)? = null
     ): List<SavedConnection> {
         if (candidates.isEmpty()) return emptyList()
-
-        val parsed = candidates.mapNotNull { candidate ->
-            runCatching {
-                candidate to ConnectionProfileParser.parse(candidate.link)
-            }.getOrNull()
-        }
-
-        // Hysteria2 and TUIC are UDP-based. A TCP socket test falsely labels them
-        // unreachable, so keep them in the candidate order without TCP filtering.
-        val udpCandidates = parsed.filter {
-            it.second.protocol == ConnectionProtocol.HYSTERIA2 ||
-                it.second.protocol == ConnectionProtocol.TUIC
-        }
-        val tcpCandidates = parsed.filterNot {
-            it.second.protocol == ConnectionProtocol.HYSTERIA2 ||
-                it.second.protocol == ConnectionProtocol.TUIC
-        }
-
-        val pool = Executors.newFixedThreadPool(24)
+        val pool = Executors.newFixedThreadPool(16)
         return try {
-            val tasks: List<Callable<Pair<SavedConnection, Int>?>> = tcpCandidates.map { entry ->
+            val tasks: List<Callable<Pair<SavedConnection, Int>?>> = candidates.map { candidate ->
                 Callable<Pair<SavedConnection, Int>?> {
-                    val candidate = entry.first
-                    val profile = entry.second
+                    val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
+                        ?: return@Callable null
                     var socket: Socket? = null
                     try {
                         socket = Socket()
-                        if (protectSocket != null && !protectSocket(socket)) {
-                            return@Callable null
-                        }
-                        val startedAt = System.nanoTime()
-                        socket.connect(InetSocketAddress(profile.host, profile.port), 1800)
-                        val elapsed = TimeUnit.NANOSECONDS
-                            .toMillis(System.nanoTime() - startedAt)
-                            .toInt()
+                        if (protectSocket != null && !protectSocket(socket)) return@Callable null
+                        val start = System.nanoTime()
+                        socket.connect(InetSocketAddress(profile.host, profile.port), 1200)
+                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start).toInt()
                         candidate to elapsed
                     } catch (_: Exception) {
                         null
@@ -230,24 +207,15 @@ object SubscriptionManager {
                     }
                 }
             }
-
-            val futures = pool.invokeAll(tasks, 5, TimeUnit.SECONDS)
-            val reachable = futures.mapNotNull { future ->
-                if (future.isCancelled) null else runCatching { future.get() }.getOrNull()
-            }.sortedBy { it.second }
-
-            val reachableIds = reachable.mapTo(HashSet()) { it.first.id }
-            val unconfirmedTcp = tcpCandidates
-                .asSequence()
-                .map { it.first }
-                .filterNot { it.id in reachableIds }
-                .toList()
-
-            // Reachable TCP nodes first, then UDP nodes, then TCP nodes whose
-            // short reachability probe timed out. Every candidate remains eligible.
-            reachable.map { it.first } +
-                udpCandidates.map { it.first } +
-                unconfirmedTcp
+            val futures = pool.invokeAll(tasks, 3, TimeUnit.SECONDS)
+            val results: List<Pair<SavedConnection, Int>> = futures.mapNotNull { future ->
+                if (future.isCancelled) {
+                    null
+                } else {
+                    runCatching { future.get() }.getOrNull()
+                }
+            }
+            results.sortedBy { it.second }.map { it.first }
         } finally {
             pool.shutdownNow()
         }

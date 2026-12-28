@@ -1,6 +1,8 @@
 package com.nova.vpn
 
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorCompletionService
@@ -17,6 +19,9 @@ data class TunnelConnectivityResult(
 }
 
 object TunnelConnectivityChecker {
+    private const val PROXY_HOST = "127.0.0.1"
+    private const val PROXY_PORT = 20809
+
     private data class Probe(
         val url: String,
         val telegram: Boolean,
@@ -32,6 +37,7 @@ object TunnelConnectivityChecker {
 
     fun check(
         isCancelled: () -> Boolean = { false },
+        throughProxy: Boolean = true,
         timeoutMs: Long = 9_000L
     ): TunnelConnectivityResult {
         val startedAt = System.nanoTime()
@@ -41,7 +47,7 @@ object TunnelConnectivityChecker {
         val futures = try {
             probes.map { probe ->
                 completion.submit(Callable {
-                    probe.telegram to request(probe)
+                    probe.telegram to request(probe, throughProxy)
                 })
             }
         } catch (_: Exception) {
@@ -95,10 +101,20 @@ object TunnelConnectivityChecker {
         }
     }
 
-    private fun request(probe: Probe): Boolean {
+    private fun request(probe: Probe, throughProxy: Boolean): Boolean {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(probe.url).openConnection() as HttpURLConnection).apply {
+            val url = URL(probe.url)
+            connection = (if (throughProxy) {
+                url.openConnection(
+                    Proxy(
+                        Proxy.Type.SOCKS,
+                        InetSocketAddress(PROXY_HOST, PROXY_PORT)
+                    )
+                )
+            } else {
+                url.openConnection(Proxy.NO_PROXY)
+            } as HttpURLConnection).apply {
                 connectTimeout = 4_000
                 readTimeout = 4_000
                 requestMethod = "GET"
