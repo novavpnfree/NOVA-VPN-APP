@@ -23,6 +23,11 @@ import androidx.core.app.NotificationCompat
 import androidx.annotation.RequiresApi
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.BridgeOptions
+import io.nekohasekai.libbox.BridgeSession
+import io.nekohasekai.libbox.NeighborUpdateListener
+import io.nekohasekai.libbox.PlatformUser
+import io.nekohasekai.libbox.ShellSession
 import io.nekohasekai.libbox.ConnectionOwner
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
@@ -799,13 +804,6 @@ class AutoVlessVpnService :
         return descriptor.fd
     }
 
-    /*
-     * On Android, do not use /proc to determine
-     * the process that created the connection.
-     */
-    override fun useProcFS(): Boolean =
-        false
-
     override fun includeAllNetworks(): Boolean =
         false
 
@@ -819,9 +817,6 @@ class AutoVlessVpnService :
         null
 
     override fun localDNSTransport(): LocalDNSTransport? =
-        null
-
-    override fun systemCertificates(): StringIterator? =
         null
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -1452,6 +1447,54 @@ class AutoVlessVpnService :
             null
     }
 
+    override fun cancelNotification(
+        identifier: String,
+        typeID: Int
+    ) {
+        Log.d(TAG, "cancelNotification: $identifier/$typeID")
+    }
+
+    override fun checkPlatformShell() {
+        // Platform shell access is intentionally disabled in this Android client.
+    }
+
+    override fun closeNeighborMonitor(listener: NeighborUpdateListener) {
+        // No platform-level neighbour monitor is used by this VPN service.
+    }
+
+    override fun createBridge(options: BridgeOptions): BridgeSession? = null
+
+    override fun lookupSFTPServer(): String = ""
+
+    override fun lookupUser(username: String): PlatformUser? = null
+
+    override fun openShellSession(
+        user: PlatformUser,
+        command: String,
+        environ: StringIterator,
+        term: String,
+        rows: Int,
+        cols: Int
+    ): ShellSession? = null
+
+    override fun readSystemSSHHostKey(): String = ""
+
+    override fun registerMyInterface(name: String) {
+        // Android VpnService exposes the TUN interface directly.
+    }
+
+    override fun startNeighborMonitor(listener: NeighborUpdateListener) {
+        // Platform shell/bridge/neighbor features are not required for tunnel routing.
+    }
+
+    override fun tailscaleHostname(): String = ""
+
+    override fun underAppStore(): Boolean = false
+
+    override fun usePlatformBridge(): Boolean = false
+
+    override fun usePlatformShell(): Boolean = false
+
     override fun sendNotification(
         notification: Notification?
     ) {
@@ -1507,6 +1550,12 @@ class AutoVlessVpnService :
                     TAG,
                     message ?: ""
                 )
+            }
+
+            override fun connectSSHAgent(): Int = -1
+
+            override fun triggerNativeCrash() {
+                Log.w(TAG, "Native crash test callback ignored in release client")
             }
         }
 
