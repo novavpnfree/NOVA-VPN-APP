@@ -187,8 +187,13 @@ object SubscriptionManager {
                     }
                 }
             }
-            val results: List<Pair<SavedConnection, Int>> = tasks.mapNotNull { task ->
-                runCatching { task.get(4, TimeUnit.SECONDS) }.getOrNull()
+            val futures = pool.invokeAll(tasks, 5, TimeUnit.SECONDS)
+            val results: List<Pair<SavedConnection, Int>> = futures.mapNotNull { future ->
+                if (future.isCancelled) {
+                    null
+                } else {
+                    runCatching { future.get() }.getOrNull()
+                }
             }
             results.sortedBy { it.second }.map { it.first }
         } finally {
