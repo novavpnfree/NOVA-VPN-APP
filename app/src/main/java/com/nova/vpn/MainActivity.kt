@@ -60,10 +60,11 @@ class MainActivity : Activity() {
         private const val ICE = 0xFF9BC9F5.toInt()
         private const val WHITE = 0xFFF3F7FF.toInt()
         private const val MUTED = 0xFF9EACC2.toInt()
+        private const val MAX_AUTOPICK_CANDIDATES = 300
         private const val MAX_RANK_CANDIDATES = 100
-        private const val MAX_CONNECTION_ATTEMPTS = 8
-        private const val VPN_START_TIMEOUT_MS = 8_000L
-        private const val CONNECTIVITY_PROBE_TIMEOUT_MS = 2_800L
+        private const val VPN_START_TIMEOUT_MS = 18_000L
+        private const val CONNECTIVITY_PROBE_TIMEOUT_MS = 7_500L
+        private const val CONNECTIVITY_ENDPOINT_TIMEOUT_MS = 5_000
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -348,11 +349,14 @@ class MainActivity : Activity() {
                         publish("Добавлено серверов: ${refresh.added}.")
                     }
                 }
+                val candidatePool = spreadCandidates(candidates)
                 val ranked = SubscriptionManager.rankCandidates(
-                    candidates.take(MAX_RANK_CANDIDATES)
+                    candidatePool.take(MAX_RANK_CANDIDATES)
                 )
-                val ordered = (if (ranked.isNotEmpty()) ranked else candidates)
-                    .take(MAX_CONNECTION_ATTEMPTS)
+                val rankedIds = ranked.mapTo(HashSet()) { it.id }
+                // Keep every sampled candidate as a fallback. A TCP ping must never
+                // permanently discard a node that might work after the VPN starts.
+                val ordered = ranked + candidatePool.filterNot { it.id in rankedIds }
                 if (ordered.isEmpty()) {
                     publish("Нет доступных серверов")
                     return@execute
@@ -378,10 +382,21 @@ class MainActivity : Activity() {
                     if (LibboxValidator.validate(config).isFailure) continue
                     if (cancelRequested) break
 
+                    // Do not let a previous attempt's CONNECTED state leak into this one.
+                    if (VpnStatus.state.value != VpnConnectionState.DISCONNECTED ||
+                        VpnStatus.activeConnectionId.value != null
+                    ) {
+                        AutoVlessVpnService.stop(this)
+                        if (!waitForVpnStopped(12_000L)) {
+                            publish("Ожидаю остановки предыдущего подключения…")
+                            continue
+                        }
+                    }
+
                     AutoVlessVpnService.start(this, config, candidate.id)
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
                         AutoVlessVpnService.stop(this)
-                        if (!cancelRequested) Thread.sleep(350L)
+                        if (!cancelRequested) waitForVpnStopped(12_000L)
                         continue
                     }
                     if (cancelRequested) {
@@ -400,7 +415,7 @@ class MainActivity : Activity() {
                     }
 
                     AutoVlessVpnService.stop(this)
-                    if (!cancelRequested) Thread.sleep(350L)
+                    if (!cancelRequested) waitForVpnStopped(12_000L)
                 }
 
                 if (cancelRequested) {
@@ -418,6 +433,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> {
+        if (candidates.size <= MAX_AUTOPICK_CANDIDATES) return candidates
+
+        // Stored subscriptions can contain thousands of old entries. Sample evenly
+        // through the whole list so new feeds near the end are checked too.
+        val selected = LinkedHashMap<String, SavedConnection>()
+        for (index in 0 until MAX_AUTOPICK_CANDIDATES) {
+            val position = (((index + 0.5) * candidates.size) / MAX_AUTOPICK_CANDIDATES)
+                .toInt()
+                .coerceIn(0, candidates.lastIndex)
+            val candidate = candidates[position]
+            selected.putIfAbsent(candidate.id, candidate)
+        }
+        return selected.values.toList()
+    }
+
     private fun waitForVpnState(timeoutMs: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (System.nanoTime() < deadline) {
@@ -429,6 +460,18 @@ class MainActivity : Activity() {
             }
         }
         return VpnStatus.state.value == VpnConnectionState.CONNECTED && !cancelRequested
+    }
+
+    private fun waitForVpnStopped(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (VpnStatus.state.value == VpnConnectionState.DISCONNECTED &&
+                VpnStatus.activeConnectionId.value == null
+            ) return true
+            Thread.sleep(150L)
+        }
+        return VpnStatus.state.value == VpnConnectionState.DISCONNECTED &&
+            VpnStatus.activeConnectionId.value == null
     }
 
     private fun checkTunnelInternet(): Boolean {
@@ -443,8 +486,8 @@ class MainActivity : Activity() {
                 try {
                     if (cancelRequested) return@submit false
                     connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 2_000
-                        readTimeout = 2_000
+                        connectTimeout = CONNECTIVITY_ENDPOINT_TIMEOUT_MS
+                        readTimeout = CONNECTIVITY_ENDPOINT_TIMEOUT_MS
                         instanceFollowRedirects = false
                         useCaches = false
                     }

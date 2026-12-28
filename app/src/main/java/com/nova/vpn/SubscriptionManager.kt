@@ -186,19 +186,41 @@ object SubscriptionManager {
         protectSocket: ((Socket) -> Boolean)? = null
     ): List<SavedConnection> {
         if (candidates.isEmpty()) return emptyList()
-        val pool = Executors.newFixedThreadPool(16)
+
+        val parsed = candidates.mapNotNull { candidate ->
+            runCatching {
+                candidate to ConnectionProfileParser.parse(candidate.link)
+            }.getOrNull()
+        }
+
+        // Hysteria2 and TUIC are UDP-based. A TCP socket test falsely labels them
+        // unreachable, so keep them in the candidate order without TCP filtering.
+        val udpCandidates = parsed.filter {
+            it.second.protocol == ConnectionProtocol.HYSTERIA2 ||
+                it.second.protocol == ConnectionProtocol.TUIC
+        }
+        val tcpCandidates = parsed.filterNot {
+            it.second.protocol == ConnectionProtocol.HYSTERIA2 ||
+                it.second.protocol == ConnectionProtocol.TUIC
+        }
+
+        val pool = Executors.newFixedThreadPool(24)
         return try {
-            val tasks: List<Callable<Pair<SavedConnection, Int>?>> = candidates.map { candidate ->
+            val tasks: List<Callable<Pair<SavedConnection, Int>?>> = tcpCandidates.map { entry ->
                 Callable<Pair<SavedConnection, Int>?> {
-                    val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
-                        ?: return@Callable null
+                    val candidate = entry.first
+                    val profile = entry.second
                     var socket: Socket? = null
                     try {
                         socket = Socket()
-                        if (protectSocket != null && !protectSocket(socket)) return@Callable null
-                        val start = System.nanoTime()
-                        socket.connect(InetSocketAddress(profile.host, profile.port), 1200)
-                        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start).toInt()
+                        if (protectSocket != null && !protectSocket(socket)) {
+                            return@Callable null
+                        }
+                        val startedAt = System.nanoTime()
+                        socket.connect(InetSocketAddress(profile.host, profile.port), 1800)
+                        val elapsed = TimeUnit.NANOSECONDS
+                            .toMillis(System.nanoTime() - startedAt)
+                            .toInt()
                         candidate to elapsed
                     } catch (_: Exception) {
                         null
@@ -207,15 +229,24 @@ object SubscriptionManager {
                     }
                 }
             }
-            val futures = pool.invokeAll(tasks, 3, TimeUnit.SECONDS)
-            val results: List<Pair<SavedConnection, Int>> = futures.mapNotNull { future ->
-                if (future.isCancelled) {
-                    null
-                } else {
-                    runCatching { future.get() }.getOrNull()
-                }
-            }
-            results.sortedBy { it.second }.map { it.first }
+
+            val futures = pool.invokeAll(tasks, 5, TimeUnit.SECONDS)
+            val reachable = futures.mapNotNull { future ->
+                if (future.isCancelled) null else runCatching { future.get() }.getOrNull()
+            }.sortedBy { it.second }
+
+            val reachableIds = reachable.mapTo(HashSet()) { it.first.id }
+            val unconfirmedTcp = tcpCandidates
+                .asSequence()
+                .map { it.first }
+                .filterNot { it.id in reachableIds }
+                .toList()
+
+            // Reachable TCP nodes first, then UDP nodes, then TCP nodes whose
+            // short reachability probe timed out. Every candidate remains eligible.
+            reachable.map { it.first } +
+                udpCandidates.map { it.first } +
+                unconfirmedTcp
         } finally {
             pool.shutdownNow()
         }
