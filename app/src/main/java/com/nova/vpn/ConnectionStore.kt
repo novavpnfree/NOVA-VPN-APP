@@ -37,8 +37,16 @@ object ConnectionStore {
         }.getOrDefault(emptyList())
     }
 
-    fun loadSubscriptionCandidates(context: Context): List<SavedConnection> =
-        loadAll(context).filter { it.source != "manual" }
+    @Synchronized
+    fun loadSubscriptionCandidates(context: Context): List<SavedConnection> {
+        // Only keep subscriptions served from the NOVAVPNFREE-owned repository.
+        // Drop cached third-party imports too, so they can never enter auto-selection.
+        val allowedSources = SubscriptionManager.sources.mapTo(HashSet()) { it.name }
+        val current = loadAll(context)
+        val retained = current.filter { it.source == "manual" || it.source in allowedSources }
+        if (retained.size != current.size) save(context, retained)
+        return retained.filter { it.source in allowedSources }
+    }
 
     @Synchronized
     fun addImportedBatch(context: Context, imports: List<ImportedConnectionInput>): Int {

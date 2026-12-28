@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class VpnConnectionState {
     DISCONNECTED,
     CONNECTING,
+    VERIFYING,
     CONNECTED,
     ERROR
 }
