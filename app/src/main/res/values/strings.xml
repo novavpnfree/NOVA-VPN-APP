@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NOVA VPN</string>
-    <string name="vpn_service_starting">Запуск NOVA VPN</string>
+    <string name="vpn_service_starting">NOVA VPN запускается</string>
+    <string name="vpn_service_running">NOVA VPN подключён</string>
     <string name="vpn_notification_channel_description">Состояние VPN-подключения NOVA VPN</string>
-    <string name="vpn_service_running">Автоматический выбор сервера активен</string>
     <string name="vpn_log_start">Запуск VPN</string>
-    <string name="vpn_log_connected">Сервис sing-box запущен</string>
-    <string name="vpn_log_connection_error">Ошибка запуска: %1$s</string>
+    <string name="vpn_log_connected">VPN-подключение запущено</string>
+    <string name="vpn_log_connection_error">Ошибка VPN: %1$s</string>
     <string name="vpn_log_disconnected">VPN отключён</string>
-    <string name="singbox_log_connected">Клиент диагностики подключён</string>
-    <string name="singbox_log_connect_error">Ошибка диагностики: %1$s</string>
-    <string name="singbox_log_disconnected">Клиент диагностики отключён: %1$s</string>
 </resources>

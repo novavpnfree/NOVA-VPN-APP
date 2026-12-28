@@ -1,51 +1,46 @@
 # NOVA VPN
 
-Android VPN client powered by sing-box/libbox. It aggregates the configured public
-feeds, parses VLESS, VMess, Shadowsocks, Trojan, Hysteria2 and TUIC links supported
-by the embedded profile parsers, removes duplicate entries, then builds a sing-box
-URL-test group.
+Android VPN client with automatic subscription import and server selection, powered by sing-box.
 
-## Automatic server selection
+## What it does
 
-- Refreshes the configured feeds when connecting and caches parsed candidates.
-- Runs sing-box URL tests against candidate outbounds using HTTPS connectivity checks.
-- Retests the active URL-test group every minute and switches when another outbound
-  is healthier/faster or the current outbound stops working.
-- Refreshes the local subscription cache periodically (WorkManager, hourly target).
-- A reachable TCP port alone is not treated as proof that a proxy works.
+- Imports only the eight subscription sources listed in `SubscriptionManager.kt`.
+- Refreshes subscriptions in the background every hour through WorkManager.
+- Decodes plain-text and Base64 subscription payloads.
+- Parses VLESS, VMess, Trojan, Shadowsocks, Hysteria2 and TUIC links.
+- Measures TCP connect latency, then verifies internet access through the VPN tunnel before declaring a server usable.
+- Rechecks the tunnel every 60 seconds and tries another imported node after two consecutive failed health checks.
+- Keeps subscription credentials in private app storage and disables Android backup.
 
-A public feed can contain stale, malformed or unsupported entries. Such entries are
-skipped; a failure in one feed does not prevent the other feeds from being used.
+A TCP handshake is only a preliminary latency check; it does not prove that proxy authentication works. The app therefore performs a separate tunnel connectivity check before reporting a successful connection.
 
-## Sources
+## Included sources
 
-- Pizduk sub
-- VLESSFORU
-- Pozor
-- Free Nodes
-- Pizduk whitelist
-- Pizduk whitelist auto2
-- V2RayAggregator
-- NoMoreWalls
-
-The source URLs are defined in `SubscriptionRepository.kt`.
+1. Pizduk sub — https://raw.githubusercontent.com/PizdukMod/PizdukVPN/main/suB.auto2
+2. VLESSFORU — https://sub.vlessfo.ru/vlessforu/working_configs.txt
+3. Pozor — https://pozor.bond/sub/8ka8lwpfuf8r
+4. Free Nodes — https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub
+5. Pizduk whitelist — https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl
+6. Pizduk whitelist auto2 — https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2
+7. V2RayAggregator — https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt
+8. NoMoreWalls — https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt
 
 ## Build
 
-Requires JDK 17, Android SDK 36, and Gradle 8.13 or newer:
+Requires JDK 17, Android SDK Platform 37 and Gradle 9.5.0.
 
 ```bash
-gradle --no-daemon testDebugUnitTest assembleRelease
+gradle :app:assembleDebug
 ```
 
-The build uses the prebuilt Android libbox artifact from
-[singbox-libbox/libbox-android](https://github.com/singbox-libbox/libbox-android).
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## APK
+## Open-source notices
 
-The latest published build is in
-[GitHub Releases](https://github.com/novavpnfree/NOVA-VPN-APP/releases/latest).
+The protocol profile parsing, sing-box configuration construction and Android sing-box PlatformInterface service are adapted from [pingwin](https://github.com/scripchenko/pingwin), licensed under GPL-3.0-or-later. The upstream copyright and license terms are preserved in this repository. The sing-box Android library is provided by [singbox-libbox/libbox-android](https://github.com/singbox-libbox/libbox-android).
 
-## License
+NOVA VPN is an independent project and is not affiliated with the upstream projects or with the providers of the subscription feeds.
 
-GNU GPL v3 or later. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+## Privacy
+
+NOVA VPN downloads the eight configured subscription URLs and performs connectivity checks against Cloudflare and Google connectivity-check endpoints. It does not send imported credentials to a NOVA VPN server. Subscription URLs themselves may return third-party server endpoints and credentials; only import subscriptions that you trust.
