@@ -39,14 +39,17 @@ object ConnectionStore {
     }
 
     @Synchronized
-    fun loadSubscriptionCandidates(context: Context): List<SavedConnection> {
-        // Only keep subscriptions served from the NOVAVPNFREE-owned repository.
-        // Drop cached third-party imports too, so they can never enter auto-selection.
-        val allowedSources = SubscriptionManager.sources.mapTo(HashSet()) { it.name }
+    fun loadSubscriptionCandidates(
+        context: Context,
+        mode: SubscriptionMode = SubscriptionManager.loadMode(context)
+    ): List<SavedConnection> {
+        // Keep both categories locally, but never mix their nodes during auto-selection.
+        val allSources = SubscriptionManager.allSources.mapTo(HashSet()) { it.name }
+        val selectedSources = SubscriptionManager.sourcesFor(mode).mapTo(HashSet()) { it.name }
         val current = loadAll(context)
-        val retained = current.filter { it.source == "manual" || it.source in allowedSources }
+        val retained = current.filter { it.source == "manual" || it.source in allSources }
         if (retained.size != current.size) save(context, retained)
-        return retained.filter { it.source in allowedSources }
+        return retained.filter { it.source in selectedSources }
     }
 
     fun lastSuccessfulId(context: Context): String? =
@@ -65,12 +68,12 @@ object ConnectionStore {
         if (imports.isEmpty()) return 0
         val current = loadAll(context).takeLast(6000)
         val known = HashSet<String>(current.size + imports.size)
-        current.forEach { known.add(fingerprint(it.link)) }
+        current.forEach { known.add(fingerprint(it.link, sourceScope(it.source))) }
         val additions = ArrayList<SavedConnection>()
 
         for (input in imports) {
             val cleanLink = input.link.trim()
-            if (cleanLink.isEmpty() || !known.add(fingerprint(cleanLink))) continue
+            if (cleanLink.isEmpty() || !known.add(fingerprint(cleanLink, sourceScope(input.source)))) continue
             additions += SavedConnection(
                 id = UUID.randomUUID().toString(),
                 name = input.displayName.ifBlank { "Импортированный сервер" },
@@ -124,8 +127,16 @@ object ConnectionStore {
             .edit().putString(KEY, json.toString()).apply()
     }
 
-    private fun fingerprint(link: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(link.trim().toByteArray(Charsets.UTF_8))
+    private fun sourceScope(source: String): String = when {
+        source.startsWith("ЧС ·") -> "ЧС"
+        source.startsWith("БС ·") -> "БС"
+        else -> source
+    }
+
+    private fun fingerprint(link: String, scope: String): String {
+        val scopedValue = "$scope|${link.trim()}"
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest(scopedValue.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
 }

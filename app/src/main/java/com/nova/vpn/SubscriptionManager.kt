@@ -12,7 +12,20 @@ import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-data class SubscriptionSource(val name: String, val url: String)
+enum class SubscriptionMode(
+    val preferenceValue: String,
+    val shortTitle: String,
+    val fullTitle: String
+) {
+    BLACKLIST("blacklist", "ЧС", "Чёрные списки"),
+    WHITELIST("whitelist", "БС", "Белые списки")
+}
+
+data class SubscriptionSource(
+    val name: String,
+    val url: String,
+    val mode: SubscriptionMode
+)
 data class RefreshResult(
     val added: Int,
     val total: Int,
@@ -30,33 +43,89 @@ object SubscriptionManager {
     private const val TAG = "NOVA-Subscriptions"
     private const val MAX_SOURCE_BYTES = 12 * 1024 * 1024
 
-    // Every feed below is hosted in the NOVAVPNFREE-owned Nova-vpn repository.
-    // Do not add third-party subscription URLs here.
-    val sources = listOf(
+    private const val MODE_KEY = "restriction_mode"
+
+    val blacklistSources = listOf(
         SubscriptionSource(
-            "NOVA VPN · Real",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn"
+            "ЧС · Pizduk SUB",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/sub",
+            SubscriptionMode.BLACKLIST
         ),
         SubscriptionSource(
-            "NOVA VPN · BS",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs"
+            "ЧС · Pizduk AUTO2",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/suB.auto2",
+            SubscriptionMode.BLACKLIST
         ),
         SubscriptionSource(
-            "NOVA VPN · Happ",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/happ.txt"
+            "ЧС · VLESSFORU",
+            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · Bunker Premium",
+            "https://hub.mos.ru/akelladejavu/bunker-premium/-/raw/main/pass_b64.txt",
+            SubscriptionMode.BLACKLIST
         )
     )
+
+    val whitelistSources = listOf(
+        SubscriptionSource(
+            "БС · VLESSFORU",
+            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pizduk WL",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pizduk WL AUTO2",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pozor",
+            "https://pozor.bond/sub/h4hzbsee53be",
+            SubscriptionMode.WHITELIST
+        )
+    )
+
+    val allSources: List<SubscriptionSource> = blacklistSources + whitelistSources
+    val sources: List<SubscriptionSource> = allSources
+
+    fun sourcesFor(mode: SubscriptionMode): List<SubscriptionSource> =
+        if (mode == SubscriptionMode.BLACKLIST) blacklistSources else whitelistSources
+
+    fun loadMode(context: Context): SubscriptionMode {
+        val value = context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
+            .getString(MODE_KEY, SubscriptionMode.BLACKLIST.preferenceValue)
+        return if (value == SubscriptionMode.WHITELIST.preferenceValue) {
+            SubscriptionMode.WHITELIST
+        } else {
+            SubscriptionMode.BLACKLIST
+        }
+    }
+
+    fun saveMode(context: Context, mode: SubscriptionMode) {
+        context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
+            .edit().putString(MODE_KEY, mode.preferenceValue).apply()
+    }
 
     private data class DownloadedSource(
         val source: SubscriptionSource,
         val links: List<String>
     )
 
-    fun refresh(context: Context): RefreshResult {
+    fun refresh(
+        context: Context,
+        mode: SubscriptionMode = loadMode(context)
+    ): RefreshResult {
+        val selectedSources = sourcesFor(mode)
         val pool = Executors.newFixedThreadPool(8)
         val futures = try {
             pool.invokeAll(
-                sources.map { source ->
+                selectedSources.map { source ->
                     Callable { DownloadedSource(source, decodeAndExtract(download(source.url))) }
                 },
                 18,
@@ -71,15 +140,15 @@ object SubscriptionManager {
         val failed = mutableListOf<String>()
         val imports = ArrayList<ImportedConnectionInput>(8000)
 
-        for (index in sources.indices) {
+        for (index in selectedSources.indices) {
             val future = futures[index]
             if (future.isCancelled) {
-                failed += sources[index].name
+                failed += selectedSources[index].name
                 continue
             }
             val downloaded = runCatching { future.get() }.getOrNull()
             if (downloaded == null || downloaded.links.isEmpty()) {
-                failed += sources[index].name
+                failed += selectedSources[index].name
                 continue
             }
             checked++
@@ -103,20 +172,23 @@ object SubscriptionManager {
         val added = ConnectionStore.addImportedBatch(context, imports)
         if (checked > 0) {
             context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
-                .edit().putLong("last_refresh", System.currentTimeMillis()).apply()
+                .edit().putLong("last_refresh_${mode.preferenceValue}", System.currentTimeMillis()).apply()
         }
         return RefreshResult(
             added = added,
-            total = ConnectionStore.loadSubscriptionCandidates(context).size,
+            total = ConnectionStore.loadSubscriptionCandidates(context, mode).size,
             checkedSources = checked,
             failedSources = failed,
             errors = errors
         )
     }
 
-    fun lastRefresh(context: Context): Long =
+    fun lastRefresh(
+        context: Context,
+        mode: SubscriptionMode = loadMode(context)
+    ): Long =
         context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
-            .getLong("last_refresh", 0L)
+            .getLong("last_refresh_${mode.preferenceValue}", 0L)
 
     private fun download(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
