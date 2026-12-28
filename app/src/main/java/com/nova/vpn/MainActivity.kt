@@ -1,11 +1,9 @@
 package com.nova.vpn
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
@@ -14,7 +12,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -34,15 +31,18 @@ class MainActivity : Activity() {
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
     private lateinit var refreshButton: Button
-    private var busy = false
+    @Volatile private var busy = false
+    @Volatile private var selectingAutomatically = false
+    @Volatile private var cancelRequested = false
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val BG = 0xFF0B0715.toInt()
-        private const val PANEL = 0xFF181128.toInt()
-        private const val PURPLE = 0xFF8B5CF6.toInt()
-        private const val WHITE = 0xFFF8F6FF.toInt()
-        private const val MUTED = 0xFFB9B2CA.toInt()
+        private const val BG = 0xFF080D19.toInt()
+        private const val PANEL = 0xFF111C2F.toInt()
+        private const val PANEL_LIGHT = 0xFF182741.toInt()
+        private const val ICE = 0xFF9BC9F5.toInt()
+        private const val WHITE = 0xFFF3F7FF.toInt()
+        private const val MUTED = 0xFF9EACC2.toInt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,95 +69,115 @@ class MainActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(24), dp(22), dp(28))
+            setPadding(dp(22), dp(22), dp(22), dp(30))
         }
         scroll.addView(root)
         setContentView(scroll)
 
-        root.addView(label("NOVA VPN", 31f, WHITE, true).apply {
-            letterSpacing = 0.08f
+        root.addView(label("NOVA VPN", 30f, WHITE, true).apply {
+            letterSpacing = 0.10f
         })
-        root.addView(label("AUTO SELECT • SING-BOX", 11f, PURPLE, true).apply {
-            letterSpacing = 0.13f
-            setPadding(0, dp(4), 0, dp(22))
+        root.addView(label("❄  WINTER EDITION  ·  AUTO SELECT", 10f, ICE, true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(5), 0, dp(20))
         })
 
-        val card = LinearLayout(this).apply {
+        val winterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            background = rounded(PANEL, 22)
+            setPadding(dp(18), dp(17), dp(18), dp(17))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF1B3453.toInt(), 0xFF18243C.toInt(), 0xFF252044.toInt())
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), 0xFF476487.toInt())
+            }
         }
-        root.addView(card, marginParams(bottom = 16))
-        card.addView(label("СОСТОЯНИЕ VPN", 11f, MUTED, true))
+        root.addView(winterCard, marginParams(bottom = 15))
+        winterCard.addView(label("ЗИМНИЙ РЕЖИМ", 10f, ICE, true).apply {
+            letterSpacing = 0.14f
+        })
+        winterCard.addView(label("Один тап — и готово", 21f, WHITE, true).apply {
+            setPadding(0, dp(7), 0, dp(4))
+        })
+        winterCard.addView(label(
+            "NOVA сама проверит доступные узлы, выберет подходящий и переключится на другой при сбое.",
+            12f, 0xFFD1DDED.toInt()
+        ))
+
+        val statusCard = card(PANEL)
+        root.addView(statusCard, marginParams(bottom = 16))
+        statusCard.addView(label("СОСТОЯНИЕ ПОДКЛЮЧЕНИЯ", 10f, MUTED, true).apply {
+            letterSpacing = 0.10f
+        })
         stateText = label("Отключено", 25f, WHITE, true).apply {
             setPadding(0, dp(8), 0, dp(4))
         }
-        card.addView(stateText)
-        detailText = label("Подписки ещё не проверены", 13f, MUTED)
-        card.addView(detailText)
-        serverText = label("Сервер: не выбран", 13f, WHITE)
-        serverText.setPadding(0, dp(14), 0, 0)
-        card.addView(serverText)
+        statusCard.addView(stateText)
+        detailText = label("Автовыбор готов к запуску.", 13f, MUTED)
+        statusCard.addView(detailText)
+        serverText = label("Режим: автоматический выбор", 12f, ICE, true).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        statusCard.addView(serverText)
 
         connectButton = createConnectionOrb()
         root.addView(
             connectButton,
-            LinearLayout.LayoutParams(dp(196), dp(196)).apply {
+            LinearLayout.LayoutParams(dp(204), dp(204)).apply {
                 gravity = Gravity.CENTER
-                bottomMargin = dp(16)
+                bottomMargin = dp(18)
             }
         )
         connectButton.setOnClickListener {
-            if (VpnStatus.state.value == VpnConnectionState.CONNECTED) {
-                AutoVlessVpnService.stop(this)
-                setDetails("Отключаю VPN…")
-            } else {
-                requestVpnPermission()
+            when {
+                selectingAutomatically -> {
+                    cancelRequested = true
+                    AutoVlessVpnService.stop(this)
+                    setDetails("Останавливаю автоматический подбор…")
+                    updateStatus()
+                }
+                VpnStatus.state.value == VpnConnectionState.CONNECTED -> {
+                    AutoVlessVpnService.stop(this)
+                    setDetails("Отключаю VPN…")
+                }
+                busy -> Unit
+                else -> requestVpnPermission()
             }
         }
 
-        val disconnect = button("ОТКЛЮЧИТЬ", 0xFF30283F.toInt())
-        root.addView(disconnect, marginParams(bottom = 18))
-        disconnect.setOnClickListener {
-            AutoVlessVpnService.stop(this)
-            setDetails("Отключаю VPN…")
-        }
-
-        val stats = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = rounded(PANEL, 20)
-        }
+        val stats = card(PANEL)
         root.addView(stats, marginParams(bottom = 14))
-        stats.addView(label("ПОДПИСКИ", 11f, MUTED, true))
+        stats.addView(label("ПОДПИСКИ", 10f, MUTED, true).apply {
+            letterSpacing = 0.10f
+        })
         nodesText = label("Загруженных узлов: 0", 18f, WHITE, true).apply {
-            setPadding(0, dp(7), 0, dp(2))
+            setPadding(0, dp(7), 0, dp(3))
         }
         stats.addView(nodesText)
-        stats.addView(label("${SubscriptionManager.sources.size} источников · обновление каждый час", 12f, MUTED))
+        stats.addView(label(
+            "${SubscriptionManager.sources.size} источников · автообновление каждый час",
+            12f, MUTED
+        ))
 
-        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ", 0xFF302448.toInt())
+        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ")
         root.addView(refreshButton, marginParams(bottom = 10))
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
 
-        val nodesButton = button("СПИСОК СЕРВЕРОВ", 0xFF302448.toInt())
-        root.addView(nodesButton, marginParams(bottom = 20))
-        nodesButton.setOnClickListener { showServers() }
-
-        val settingsButton = button("НАСТРОЙКИ СЕТИ И МАРШРУТИЗАЦИИ", 0xFF302448.toInt())
-        root.addView(settingsButton, marginParams(bottom = 16))
+        val settingsButton = button("НАСТРОЙКИ СЕТИ И МАРШРУТИЗАЦИИ")
+        root.addView(settingsButton, marginParams(bottom = 17))
         settingsButton.setOnClickListener {
             startActivity(Intent(this, NetworkSettingsActivity::class.java))
         }
 
         root.addView(label(
-            "Автовыбор сначала сравнивает TCP-отклик серверов, затем проверяет реальный доступ в интернет через туннель. При двух неудачных проверках подряд приложение ищет замену.",
-            12f, MUTED
+            "Узлы не выбираются вручную. Приложение проверяет задержку, валидность конфигурации и доступ к интернету через туннель.",
+            11f, MUTED
         ))
         root.addView(label(
-            "Подписки содержат адреса и параметры сторонних серверов. Используйте только источники, которым доверяете.",
+            "Подписки используют сторонние серверы. Подключайтесь только к источникам, которым доверяете.",
             11f, MUTED
-        ).apply { setPadding(0, dp(12), 0, 0) })
+        ).apply { setPadding(0, dp(10), 0, 0) })
     }
 
     private fun requestVpnPermission() {
@@ -182,9 +202,12 @@ class MainActivity : Activity() {
     private fun connectAutomatically() {
         if (busy) return
         busy = true
+        selectingAutomatically = true
+        cancelRequested = false
         setButtonsEnabled(false)
         setState("Подбираю сервер…")
         setDetails("Проверяю доступность подписочных узлов.")
+        updateStatus()
 
         executor.execute {
             try {
@@ -198,13 +221,13 @@ class MainActivity : Activity() {
                 val ordered = if (ranked.isNotEmpty()) ranked else candidates.take(30)
                 if (ordered.isEmpty()) {
                     publish("В подписках не найдено поддерживаемых конфигураций.")
-                    finishBusy()
                     return@execute
                 }
 
                 var connected = false
                 for ((index, candidate) in ordered.withIndex()) {
-                    publish("Проверяю сервер ${index + 1}/${ordered.size}: ${candidate.name}")
+                    if (cancelRequested) break
+                    publish("Автопроверка узла ${index + 1}/${ordered.size}…")
                     val config = try {
                         val profile = ConnectionProfileParser.parse(candidate.link)
                         val rawConfig = ConnectionConfigBuilder.build(
@@ -215,30 +238,42 @@ class MainActivity : Activity() {
                             rawConfig,
                             NetworkSettingsStore.load(this)
                         )
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         continue
                     }
                     if (LibboxValidator.validate(config).isFailure) continue
+                    if (cancelRequested) break
 
                     AutoVlessVpnService.start(this, config, candidate.id)
                     if (!waitForVpnState(18_000L)) {
                         AutoVlessVpnService.stop(this)
-                        Thread.sleep(1_200L)
+                        if (!cancelRequested) Thread.sleep(1_200L)
                         continue
+                    }
+                    if (cancelRequested) {
+                        AutoVlessVpnService.stop(this)
+                        break
                     }
 
                     if (checkTunnelInternet()) {
+                        if (cancelRequested) {
+                            AutoVlessVpnService.stop(this)
+                            break
+                        }
                         connected = true
-                        publish("Подключено: ${candidate.name}")
+                        publish("Подключено. Автовыбранный узел работает.")
                         break
                     }
 
                     AutoVlessVpnService.stop(this)
-                    Thread.sleep(1_800L)
+                    if (!cancelRequested) Thread.sleep(1_800L)
                 }
 
-                if (!connected) {
-                    publish("Не удалось подтвердить интернет через проверенные серверы. Попробуйте обновить подписки позже.")
+                if (cancelRequested) {
+                    AutoVlessVpnService.stop(this)
+                    publish("Автоматический подбор остановлен.")
+                } else if (!connected) {
+                    publish("Не удалось подтвердить интернет через проверенные узлы. Попробуйте обновить подписки позже.")
                     AutoVlessVpnService.stop(this)
                 }
             } catch (e: Exception) {
@@ -252,13 +287,14 @@ class MainActivity : Activity() {
     private fun waitForVpnState(timeoutMs: Long): Boolean {
         val until = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < until) {
+            if (cancelRequested) return false
             when (VpnStatus.state.value) {
                 VpnConnectionState.CONNECTED -> return true
                 VpnConnectionState.ERROR -> return false
                 else -> Thread.sleep(350L)
             }
         }
-        return VpnStatus.state.value == VpnConnectionState.CONNECTED
+        return VpnStatus.state.value == VpnConnectionState.CONNECTED && !cancelRequested
     }
 
     private fun checkTunnelInternet(): Boolean {
@@ -267,7 +303,9 @@ class MainActivity : Activity() {
             "https://connectivitycheck.gstatic.com/generate_204"
         )
         repeat(3) {
+            if (cancelRequested) return false
             for (endpoint in urls) {
+                if (cancelRequested) return false
                 var connection: HttpURLConnection? = null
                 try {
                     connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -282,7 +320,7 @@ class MainActivity : Activity() {
                     connection?.disconnect()
                 }
             }
-            Thread.sleep(900L)
+            if (!cancelRequested) Thread.sleep(900L)
         }
         return false
     }
@@ -290,14 +328,22 @@ class MainActivity : Activity() {
     private fun refreshSubscriptions(showToast: Boolean) {
         if (busy) return
         busy = true
+        selectingAutomatically = false
         setButtonsEnabled(false)
-        setDetails("Загружаю все источники подписок…")
+        setDetails("Загружаю источники подписок…")
         executor.execute {
             try {
                 val result = SubscriptionManager.refresh(this)
-                publish("Обновлено источников: ${result.checkedSources}/8. Новых узлов: ${result.added}. Всего узлов: ${result.total}. Ошибки строк: ${result.errors}.")
+                publish(
+                    "Проверено источников: ${result.checkedSources}/${SubscriptionManager.sources.size}. " +
+                        "Новых узлов: ${result.added}. Всего: ${result.total}. Ошибки строк: ${result.errors}."
+                )
                 if (showToast) runOnUiThread {
-                    android.widget.Toast.makeText(this, "Подписки обновлены: +${result.added}", android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(
+                        this,
+                        "Подписки обновлены: +${result.added}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
                 }
             } catch (e: Exception) {
                 publish("Не удалось обновить подписки: ${e.message ?: "ошибка сети"}")
@@ -307,29 +353,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showServers() {
-        val nodes = ConnectionStore.loadSubscriptionCandidates(this)
-        if (nodes.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Серверы")
-                .setMessage("Список пуст. Нажмите «Обновить подписки».")
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-        val rows = nodes.take(150).map { "${it.name}\n${it.source}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Подписочные серверы · ${nodes.size}")
-            .setItems(rows) { _, which ->
-                val chosen = nodes[which]
-                setDetails("Выбран сервер: ${chosen.name}. Нажмите «Подключить автоматически», чтобы начать проверку.")
-            }
-            .setPositiveButton("Закрыть", null)
-            .show()
-    }
-
     private fun finishBusy() {
         busy = false
+        selectingAutomatically = false
+        cancelRequested = false
         runOnUiThread {
             setButtonsEnabled(true)
             updateStatus()
@@ -345,18 +372,18 @@ class MainActivity : Activity() {
     }
 
     private fun setDetails(message: String) {
-        detailText.text = message
+        if (::detailText.isInitialized) detailText.text = message
     }
 
     private fun setState(message: String) {
-        stateText.text = message
+        if (::stateText.isInitialized) stateText.text = message
     }
 
     private fun setButtonsEnabled(enabled: Boolean) {
-        connectButton.isEnabled = enabled
         refreshButton.isEnabled = enabled
-        connectButton.alpha = if (enabled) 1f else 0.6f
-        refreshButton.alpha = if (enabled) 1f else 0.6f
+        refreshButton.alpha = if (enabled) 1f else 0.55f
+        connectButton.isEnabled = true
+        connectButton.alpha = 1f
     }
 
     private fun requestBackgroundOperationAccess() {
@@ -392,20 +419,27 @@ class MainActivity : Activity() {
                 stateText.text = "Подключено"
                 val id = VpnStatus.activeConnectionId.value
                 val node = id?.let { ConnectionStore.find(this, it) }
-                serverText.text = "Сервер: ${node?.name ?: "автоматический"}"
+                serverText.text = "Рабочий узел: ${node?.name ?: "автоматически выбран"}"
             }
-            VpnConnectionState.CONNECTING -> stateText.text = "Подключаюсь…"
-            VpnConnectionState.ERROR -> stateText.text = "Ошибка соединения"
+            VpnConnectionState.CONNECTING -> {
+                stateText.text = "Подключаюсь…"
+                serverText.text = "Режим: автоматический выбор"
+            }
+            VpnConnectionState.ERROR -> {
+                stateText.text = "Ошибка соединения"
+                serverText.text = "Режим: повторный автовыбор"
+            }
             VpnConnectionState.DISCONNECTED -> {
                 stateText.text = "Отключено"
-                serverText.text = "Сервер: не выбран"
+                serverText.text = "Режим: автоматический выбор"
             }
         }
-        connectButtonLabel.text = when (VpnStatus.state.value) {
-            VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ"
-            VpnConnectionState.CONNECTING -> "ПОДБОР…"
-            VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
-            VpnConnectionState.DISCONNECTED -> "ПОДКЛЮЧИТЬ"
+        connectButtonLabel.text = when {
+            selectingAutomatically -> "ОТМЕНИТЬ\nПОДБОР"
+            VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ\nVPN"
+            VpnStatus.state.value == VpnConnectionState.CONNECTING -> "ПОДКЛЮЧЕНИЕ…"
+            VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
+            else -> "ПОДКЛЮЧИТЬ"
         }
         nodesText.text = "Загруженных узлов: ${ConnectionStore.loadSubscriptionCandidates(this).size}"
     }
@@ -426,29 +460,39 @@ class MainActivity : Activity() {
             gravity = Gravity.START
         }
 
+    private fun card(color: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        background = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(21).toFloat()
+            setStroke(dp(1), 0xFF263A55.toInt())
+        }
+    }
+
     private fun createConnectionOrb(): FrameLayout {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF211638.toInt())
-                setStroke(dp(2), 0xFFB59AFF.toInt())
+                setColor(0xFF15243A.toInt())
+                setStroke(dp(2), 0xFF9BC9F5.toInt())
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(10).toFloat()
         }
         val inner = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFB18CFF.toInt(), 0xFF6D28D9.toInt(), 0xFF4C1D95.toInt())
+                intArrayOf(0xFFB7D9FA.toInt(), 0xFF4B83BF.toInt(), 0xFF283A73.toInt())
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), 0xFFE6D9FF.toInt())
+                setStroke(dp(2), 0xFFDDEEFF.toInt())
             }
         }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 17f
+            textSize = 16f
             letterSpacing = 0.04f
             gravity = Gravity.CENTER
             setTextColor(WHITE)
@@ -463,27 +507,25 @@ class MainActivity : Activity() {
         )
         outer.addView(
             inner,
-            FrameLayout.LayoutParams(dp(164), dp(164), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(174), dp(174), Gravity.CENTER)
         )
         return outer
     }
 
-    private fun button(text: String, color: Int) =
+    private fun button(text: String) =
         Button(this).apply {
             this.text = text
-            textSize = 13f
+            textSize = 12f
             letterSpacing = 0.04f
             setTextColor(WHITE)
-            background = rounded(color, 16)
+            background = GradientDrawable().apply {
+                setColor(PANEL_LIGHT)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), 0xFF314966.toInt())
+            }
             isAllCaps = false
-            minHeight = dp(54)
+            minHeight = dp(52)
             stateListAnimator = null
-        }
-
-    private fun rounded(color: Int, radius: Int) =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
         }
 
     private fun marginParams(bottom: Int = 0) =
