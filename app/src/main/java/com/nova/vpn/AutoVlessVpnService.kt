@@ -312,7 +312,9 @@ class AutoVlessVpnService :
             }
         }
 
-        return if (intent?.action == ACTION_STOP && !KillSwitchManager.isEnabled(this)) {
+        val stoppingAction = intent?.action == ACTION_STOP ||
+            intent?.action == ACTION_DISABLE_KILL_SWITCH
+        return if (stoppingAction && !KillSwitchManager.isEnabled(this)) {
             START_NOT_STICKY
         } else {
             START_STICKY
@@ -1844,12 +1846,27 @@ class AutoVlessVpnService :
             )
         } catch (error: Exception) {
             Log.e(TAG, "Unable to activate internal Kill Switch", error)
-            KillSwitchManager.setBlocking(false)
-            VpnStatus.set(VpnConnectionState.ERROR)
-            DiagnosticLogStore.append(
-                this,
-                "Внутренний Kill Switch не смог включить блокирующий маршрут"
-            )
+            runCatching {
+                val emergencyConfig = KillSwitchManager.createBlockingOnlyConfig()
+                if (LibboxValidator.validate(emergencyConfig).isFailure) {
+                    throw IllegalStateException("Аварийный блокирующий конфиг не прошёл проверку")
+                }
+                KillSwitchManager.setBlocking(this, true)
+                server.startOrReloadService(emergencyConfig, OverrideOptions())
+                activeConfig = null
+                stopHealthMonitor()
+                VpnStatus.setActiveConnectionId(null)
+                VpnStatus.set(VpnConnectionState.KILL_SWITCH_ACTIVE)
+                updateForegroundNotification("NOVA Kill Switch · трафик заблокирован")
+                DiagnosticLogStore.append(this, "Включён аварийный блокирующий TUN")
+            }.onFailure { fallbackError ->
+                KillSwitchManager.setBlocking(this, false)
+                VpnStatus.set(VpnConnectionState.ERROR)
+                DiagnosticLogStore.append(
+                    this,
+                    "Не удалось включить внутреннюю блокировку: ${fallbackError.localizedMessage ?: "ошибка TUN"}"
+                )
+            }
         }
     }
 
@@ -1885,7 +1902,7 @@ class AutoVlessVpnService :
                 DiagnosticLogStore.append(this, "Аварийный блокирующий TUN запущен внутри NOVA")
             } catch (error: Exception) {
                 Log.e(TAG, "Failed to create internal Kill Switch TUN", error)
-                KillSwitchManager.setBlocking(false)
+                KillSwitchManager.setBlocking(this, false)
                 releaseVpnResources()
                 currentSessionStartId = 0
                 VpnStatus.set(VpnConnectionState.ERROR)

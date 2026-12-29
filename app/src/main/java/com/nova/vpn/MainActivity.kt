@@ -311,6 +311,9 @@ class MainActivity : Activity() {
         happLinkCard.addView(openHappButton)
         openHappButton.setOnClickListener { openHappSubscription() }
         root.addView(happLinkCard, marginParams(bottom = 14))
+        happLinkCard.visibility = if (
+            SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST
+        ) View.VISIBLE else View.GONE
 
         root.addView(label(
             "Сервер выбирается автоматически. При сбое выполняется переход к следующему.",
@@ -1060,7 +1063,9 @@ class MainActivity : Activity() {
             blocking -> "АКТИВЕН · весь трафик заблокирован"
             enabled && VpnStatus.state.value == VpnConnectionState.CONNECTED ->
                 "ВКЛЮЧЁН · защита вооружена"
-            enabled -> "ВКЛЮЧЁН · сработает при потере VPN"
+            enabled && VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE ->
+                "АКТИВЕН · туннель блокирует трафик"
+            enabled -> "ВООРУЖЁН · активируется при запуске VPN"
             else -> "ВЫКЛЮЧЕН · обычный режим"
         }
         killSwitchStatusText.text = message
