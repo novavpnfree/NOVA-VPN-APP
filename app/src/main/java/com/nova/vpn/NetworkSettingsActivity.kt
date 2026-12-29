@@ -3,8 +3,6 @@ package com.nova.vpn
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.ColorStateList
-import android.content.Intent
-import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -34,7 +32,6 @@ class NetworkSettingsActivity : Activity() {
     private val white: Int get() = palette.text
     private val muted: Int get() = palette.muted
     private val ice: Int get() = palette.accent
-    private val HAPP_CHS_LINK = "happ://crypt5/fzvdrZMp9JgoiO9hAOQqC4PH10uKJC8MEQHAzceiVEid4gcSpXJf5GDUj+XBtCR1ulwbE0B8jmSlv9j2kla3fmkZgnTyN8uhIzsKV5F+utNHcLewF01iTTyCWyYHs8TwLgw47M23rqQ=dHHg8QJhwimT2FEgv3/tMe5Lq8iR81TuPWfA0kC5d+eT/z+Pvo9picKjf/CCuaJAY78ig74wJ1kWHdtLt5+7BU85deR1lug+DE18U4uvNYex7WnLGMwylAIBcljxRGRSFtuZfnQnh0Yp0hzRuvj2zJ6JcjjFQ8OEj1uYS6KNU4xrvLDNV71JSQTwUJQQisIqcD8Y1K6lrcTlNCadA3k78WyBP2lz7Pfb2TWnUNVp2/y7JBqVVqz2EgurDcucsxyFiOFQ25tqmwlkYZz6tQjxbyUPFRzBQcBlgWhCZ6s6Lfc/LJCovOOPLthiYLHVUlDWSWmG+MpgsImWHQmCjGLOTBkkBXa1UMR44UbbNHC1RvG6qx5LFqn2/6+renF9RCJVsUAyBs1nyKYzCNaNXbDr5MfszqpOz92TN9UlO+wWn5o6ev0LcptdHJ+y2Yvs9ryJsMXR9c93ZG+Rya4uh1wOiI91Xv2fsS0wlOzw2SpfcdNgdsTo/00CPa5IJtx8owCsX+faoSDPhx36LujFWUXPw6YF5HiD/pFu22XL8cvdJT0ymWV3GUoXoY7Mwh6IdLs6pjqVNFLsragYMfyA5zci0DcherCFJw9MWUjvfQQc7vdIopRIXm/dq1CxeQoUUfg4VrZkUMlqCj09mORGfLtq/r8h+Llxl583fwyvT49ofoo=ff"
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var ipv4Switch: Switch
@@ -52,8 +49,9 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var themeSummary: TextView
     private lateinit var generalContent: LinearLayout
     private lateinit var connectionContent: LinearLayout
-    private lateinit var generalTabButton: Button
-    private lateinit var connectionTabButton: Button
+    private lateinit var settingsHeader: TextView
+    private lateinit var connectionEntryButton: Button
+    private lateinit var connectionBackButton: Button
     private lateinit var dnsInput: EditText
     private lateinit var optimizeUnstableSwitch: Switch
     private lateinit var preferIpv6Switch: Switch
@@ -104,27 +102,12 @@ class NetworkSettingsActivity : Activity() {
             setPadding(dp(20), dp(22), dp(20), dp(30))
         }
         scroll.addView(root)
-        root.addView(text("НАСТРОЙКИ NOVA", 25f, white, true))
-        root.addView(text("СЕТЬ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
+        settingsHeader = text("НАСТРОЙКИ NOVA", 25f, white, true)
+        root.addView(settingsHeader)
+        root.addView(text("ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
             letterSpacing = 0.08f
-            setPadding(0, dp(5), 0, dp(12))
+            setPadding(0, dp(5), 0, dp(16))
         })
-
-        val settingsTabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        generalTabButton = button("ОСНОВНЫЕ")
-        connectionTabButton = button("СОЕДИНЕНИЕ")
-        settingsTabRow.addView(
-            generalTabButton,
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(5) }
-        )
-        settingsTabRow.addView(
-            connectionTabButton,
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) }
-        )
-        root.addView(settingsTabRow, margin(bottom = 12))
 
         generalContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -135,8 +118,6 @@ class NetworkSettingsActivity : Activity() {
         }
         root.addView(generalContent)
         root.addView(connectionContent)
-        generalTabButton.setOnClickListener { selectSettingsTab(connection = false) }
-        connectionTabButton.setOnClickListener { selectSettingsTab(connection = true) }
 
         val appearanceCard = card()
         generalContent.addView(appearanceCard, margin(bottom = 13))
@@ -148,6 +129,21 @@ class NetworkSettingsActivity : Activity() {
         val chooseThemeButton = button("ВЫБРАТЬ ТЕМУ")
         appearanceCard.addView(chooseThemeButton)
         chooseThemeButton.setOnClickListener { chooseTheme() }
+
+        val connectionEntryCard = card()
+        generalContent.addView(connectionEntryCard, margin(bottom = 13))
+        connectionEntryCard.addView(text("СОЕДИНЕНИЕ", 14f, white, true))
+        connectionEntryCard.addView(text(
+            "DNS, IP-протоколы, стабильность сети и TLS-параметры.",
+            11f, muted
+        ).apply { setPadding(0, dp(6), 0, dp(10)) })
+        connectionEntryButton = button("ОТКРЫТЬ СОЕДИНЕНИЕ  ›")
+        connectionEntryCard.addView(connectionEntryButton)
+        connectionEntryButton.setOnClickListener { selectSettingsTab(connection = true) }
+
+        connectionBackButton = button("‹  НАЗАД К НАСТРОЙКАМ")
+        connectionContent.addView(connectionBackButton, margin(bottom = 12))
+        connectionBackButton.setOnClickListener { selectSettingsTab(connection = false) }
 
         val connectionCard = card()
         connectionContent.addView(connectionCard, margin(bottom = 13))
@@ -244,21 +240,6 @@ class NetworkSettingsActivity : Activity() {
             }
         }
         updateKillSwitchUi()
-
-        if (SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST) {
-            val happCard = card()
-            generalContent.addView(happCard, margin(bottom = 13))
-            happCard.addView(text("ЗАЩИЩЁННАЯ ПОДПИСКА · HAPP", 10f, ice, true))
-            happCard.addView(text(
-                "Ссылка crypt5 открывается в Happ. NOVA не расшифровывает эту защищённую подписку.",
-                11f, muted
-            ).apply { setPadding(0, dp(7), 0, dp(9)) })
-            val openHappButton = button("ОТКРЫТЬ В HAPP")
-            happCard.addView(openHappButton)
-            openHappButton.setOnClickListener { openHappSubscription() }
-        }
-
-
 
         val ipCard = card()
         connectionContent.addView(ipCard, margin(bottom = 13))
@@ -453,16 +434,15 @@ class NetworkSettingsActivity : Activity() {
                 target.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(220L)
+                    .setDuration(230L)
                     .setInterpolator(android.view.animation.DecelerateInterpolator())
                     .start()
             }
             .start()
 
-        generalTabButton.alpha = if (connection) 0.68f else 1f
-        connectionTabButton.alpha = if (connection) 1f else 0.68f
-        generalTabButton.text = if (connection) "ОСНОВНЫЕ" else "✓ ОСНОВНЫЕ"
-        connectionTabButton.text = if (connection) "✓ СОЕДИНЕНИЕ" else "СОЕДИНЕНИЕ"
+        if (::settingsHeader.isInitialized) {
+            settingsHeader.text = if (connection) "СОЕДИНЕНИЕ" else "НАСТРОЙКИ NOVA"
+        }
     }
 
     private fun attachAutoSave() {
@@ -631,22 +611,6 @@ class NetworkSettingsActivity : Activity() {
             else -> "ВЫКЛЮЧЕН"
         }
         killSwitchStatusText.setTextColor(if (blocking) palette.warning else if (enabled) ice else muted)
-    }
-
-    private fun openHappSubscription() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(HAPP_CHS_LINK))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-        if (intent.resolveActivity(packageManager) != null) {
-            runCatching { startActivity(intent) }.onFailure {
-                Toast.makeText(this, "Не удалось открыть ссылку в Happ.", Toast.LENGTH_LONG).show()
-            }
-        } else {
-            Toast.makeText(
-                this,
-                "Для этой crypt5-ссылки требуется установленное приложение Happ.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
     }
 
     private fun chooseTheme() {

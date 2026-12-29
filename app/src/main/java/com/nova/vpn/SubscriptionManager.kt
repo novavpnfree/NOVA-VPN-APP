@@ -73,11 +73,6 @@ object SubscriptionManager {
             SubscriptionMode.BLACKLIST
         ),
         SubscriptionSource(
-            "ЧС · NOVA · Happ",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/happ.txt",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
             "ЧС · NOVA · AUTO JSON",
             "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20AUTO%F0%9F%8E%84",
             SubscriptionMode.BLACKLIST

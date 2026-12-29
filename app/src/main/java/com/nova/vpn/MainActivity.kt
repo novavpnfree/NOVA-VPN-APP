@@ -14,7 +14,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
-import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
@@ -49,6 +48,8 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val diagnosticExecutor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
+    private val geoExecutor = Executors.newSingleThreadExecutor()
+    private var geoLookupConnectionId: String? = null
     private var connectionPulse: AnimatorSet? = null
     private var idlePulse: AnimatorSet? = null
     private var ambientAnimator: ValueAnimator? = null
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var serverText: TextView
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
+    private lateinit var routeMapView: NovaRouteMapView
     private lateinit var refreshButton: Button
     private lateinit var lastRefreshText: TextView
     private lateinit var sessionText: TextView
@@ -75,7 +77,6 @@ class MainActivity : Activity() {
     private lateinit var diagnosticText: TextView
     private lateinit var killSwitchStatusText: TextView
     private lateinit var killSwitchToggle: Switch
-    private lateinit var happLinkCard: LinearLayout
     private lateinit var diagnosticButton: Button
     @Volatile private var diagnosticRunning = false
     @Volatile private var refreshingSubscriptions = false
@@ -87,7 +88,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val HAPP_CHS_LINK = "happ://crypt5/fzvdrZMp9JgoiO9hAOQqC4PH10uKJC8MEQHAzceiVEid4gcSpXJf5GDUj+XBtCR1ulwbE0B8jmSlv9j2kla3fmkZgnTyN8uhIzsKV5F+utNHcLewF01iTTyCWyYHs8TwLgw47M23rqQ=dHHg8QJhwimT2FEgv3/tMe5Lq8iR81TuPWfA0kC5d+eT/z+Pvo9picKjf/CCuaJAY78ig74wJ1kWHdtLt5+7BU85deR1lug+DE18U4uvNYex7WnLGMwylAIBcljxRGRSFtuZfnQnh0Yp0hzRuvj2zJ6JcjjFQ8OEj1uYS6KNU4xrvLDNV71JSQTwUJQQisIqcD8Y1K6lrcTlNCadA3k78WyBP2lz7Pfb2TWnUNVp2/y7JBqVVqz2EgurDcucsxyFiOFQ25tqmwlkYZz6tQjxbyUPFRzBQcBlgWhCZ6s6Lfc/LJCovOOPLthiYLHVUlDWSWmG+MpgsImWHQmCjGLOTBkkBXa1UMR44UbbNHC1RvG6qx5LFqn2/6+renF9RCJVsUAyBs1nyKYzCNaNXbDr5MfszqpOz92TN9UlO+wWn5o6ev0LcptdHJ+y2Yvs9ryJsMXR9c93ZG+Rya4uh1wOiI91Xv2fsS0wlOzw2SpfcdNgdsTo/00CPa5IJtx8owCsX+faoSDPhx36LujFWUXPw6YF5HiD/pFu22XL8cvdJT0ymWV3GUoXoY7Mwh6IdLs6pjqVNFLsragYMfyA5zci0DcherCFJw9MWUjvfQQc7vdIopRIXm/dq1CxeQoUUfg4VrZkUMlqCj09mORGfLtq/r8h+Llxl583fwyvT49ofoo=ff"
         private const val MAX_AUTOPICK_CANDIDATES = 1_200
         private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
@@ -118,6 +118,8 @@ class MainActivity : Activity() {
 
         val screen = FrameLayout(this).apply { background = backgroundGradient }
         screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
+        routeMapView = NovaRouteMapView(this).apply { alpha = 0.92f }
+        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, dp(390), Gravity.TOP))
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -142,20 +144,28 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(12))
         }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("❄ NOVA VPN", 27f, textColor, true).apply {
-            letterSpacing = 0.035f
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brand.addView(
+            NovaIconView(this, NovaIconKind.SNOW, accentColor),
+            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+        )
+        val brandText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brandText.addView(label("NOVA VPN", 25f, textColor, true).apply {
+            letterSpacing = 0.045f
         })
-        brand.addView(label("WINTER EDITION  ·  ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ", 9f, accentColor, true).apply {
-            letterSpacing = 0.06f
-            setPadding(0, dp(3), 0, 0)
+        brandText.addView(label("WINTER NETWORK  ·  SECURE CONNECTION", 8f, accentColor, true).apply {
+            letterSpacing = 0.055f
+            setPadding(0, dp(2), 0, 0)
         })
+        brand.addView(brandText)
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("❄", 25f, accentColor, true).apply {
-            gravity = Gravity.CENTER
-            background = roundedBackground(panelLightColor, 18)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-        })
+        header.addView(
+            NovaIconView(this, NovaIconKind.SHIELD, accentColor),
+            LinearLayout.LayoutParams(dp(38), dp(38))
+        )
         page.addView(header)
 
         page.addView(label("РЕЖИМ РАБОТЫ", 9f, mutedColor, true).apply {
@@ -189,7 +199,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         }
         statusCard.addView(stateText)
-        detailText = label("Нажмите на снежный шар, чтобы подключиться.", 11f, mutedColor).apply {
+        detailText = label("Защищённый канал готов к запуску.", 11f, mutedColor).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(2), 0, 0)
@@ -197,13 +207,13 @@ class MainActivity : Activity() {
         statusCard.addView(detailText)
         page.addView(statusCard, marginParams(bottom = 8))
 
-        connectButton = createConnectionOrb()
+        connectButton = createConnectControl()
         page.addView(
             connectButton,
-            LinearLayout.LayoutParams(dp(196), dp(196)).apply {
+            LinearLayout.LayoutParams(dp(252), dp(86)).apply {
                 gravity = Gravity.CENTER
-                topMargin = dp(4)
-                bottomMargin = dp(2)
+                topMargin = dp(9)
+                bottomMargin = dp(8)
             }
         )
         connectButton.setOnClickListener {
@@ -211,9 +221,10 @@ class MainActivity : Activity() {
             handleConnectionButtonClick()
         }
 
-        page.addView(label("Нажмите для подключения", 17f, textColor, true).apply {
+        page.addView(label("ЗАЩИЩЁННЫЙ КАНАЛ NOVA", 9f, mutedColor, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, dp(11))
+            letterSpacing = 0.13f
+            setPadding(0, dp(1), 0, dp(11))
         })
 
         val serverAndSession = LinearLayout(this).apply {
@@ -913,13 +924,13 @@ class MainActivity : Activity() {
             if (connectionPulse?.isStarted == true) return
             connectionPulse?.cancel()
             val interpolator = AccelerateDecelerateInterpolator()
-            val scaleX = ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.05f).apply {
+            val scaleX = ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.022f).apply {
                 duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val scaleY = ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.05f).apply {
+            val scaleY = ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.022f).apply {
                 duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
@@ -931,13 +942,13 @@ class MainActivity : Activity() {
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val tilt = ObjectAnimator.ofFloat(connectButton, View.ROTATION, -1.2f, 1.2f).apply {
-                duration = 1_440L
+            val tilt = ObjectAnimator.ofFloat(connectButton, View.ROTATION, -0.25f, 0.25f).apply {
+                duration = 2_000L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val glow = ObjectAnimator.ofFloat(connectButton, View.TRANSLATION_Z, dp(9).toFloat(), dp(18).toFloat()).apply {
+            val glow = ObjectAnimator.ofFloat(connectButton, View.TRANSLATION_Z, dp(6).toFloat(), dp(12).toFloat()).apply {
                 duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
@@ -961,13 +972,13 @@ class MainActivity : Activity() {
                 val interpolator = AccelerateDecelerateInterpolator()
                 idlePulse = AnimatorSet().apply {
                     playTogether(
-                        ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.025f).apply {
+                        ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.012f).apply {
                             duration = 1_650L
                             repeatCount = ObjectAnimator.INFINITE
                             repeatMode = ObjectAnimator.REVERSE
                             this.interpolator = interpolator
                         },
-                        ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.025f).apply {
+                        ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.012f).apply {
                             duration = 1_650L
                             repeatCount = ObjectAnimator.INFINITE
                             repeatMode = ObjectAnimator.REVERSE
@@ -1126,7 +1137,55 @@ class MainActivity : Activity() {
             else -> "ПОДКЛЮЧИТЬ"
         })
         updateConnectionAnimation()
+        updateRouteMap()
         if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
+    }
+
+    private fun updateRouteMap() {
+        if (!::routeMapView.isInitialized) return
+        val state = VpnStatus.state.value
+        val connected = state == VpnConnectionState.CONNECTED
+        val connecting = selectingAutomatically ||
+            state == VpnConnectionState.CONNECTING ||
+            state == VpnConnectionState.VERIFYING
+        routeMapView.setConnectionState(connected, connecting)
+
+        if (!connected) {
+            geoLookupConnectionId = null
+            return
+        }
+
+        val id = VpnStatus.activeConnectionId.value ?: run {
+            routeMapView.setDestinationPending()
+            return
+        }
+        if (geoLookupConnectionId == id) return
+        val saved = ConnectionStore.find(this, id) ?: return
+        val profile = runCatching { ConnectionProfileParser.parse(saved.link) }.getOrNull() ?: return
+        geoLookupConnectionId = id
+        routeMapView.setDestinationPending()
+
+        val known = ServerLocationLookup.knownFromLabel(saved.name)
+        if (known != null) {
+            routeMapView.setDestination(known)
+            return
+        }
+
+        geoExecutor.execute {
+            val resolved = ServerLocationLookup.lookup(this, profile.host)
+                ?: ServerLocationLookup.knownFromLabel(profile.name.orEmpty())
+            runOnUiThread {
+                if (VpnStatus.state.value == VpnConnectionState.CONNECTED &&
+                    VpnStatus.activeConnectionId.value == id &&
+                    ::routeMapView.isInitialized
+                ) {
+                    routeMapView.setDestination(resolved)
+                    if (resolved != null) {
+                        animateText(serverText, resolved.country + " · " + saved.name)
+                    }
+                }
+            }
+        }
     }
 
     private fun updateKillSwitchStatus() {
@@ -1193,26 +1252,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openHappSubscription() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(HAPP_CHS_LINK))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-        if (intent.resolveActivity(packageManager) != null) {
-            runCatching { startActivity(intent) }.onFailure {
-                android.widget.Toast.makeText(
-                    this,
-                    "Не удалось открыть защищённую ссылку Happ.",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            }
-        } else {
-            android.widget.Toast.makeText(
-                this,
-                "Для этой crypt5-ссылки требуется приложение Happ. NOVA не расшифровывает защищённую подписку.",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
     private fun updateNodeCount() {
         if (::nodesText.isInitialized) {
             val mode = SubscriptionManager.loadMode(this)
@@ -1250,69 +1289,72 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun createConnectionOrb(): FrameLayout {
+    private fun createConnectControl(): FrameLayout {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(palette.orbBase)
-                setStroke(dp(2), accentColor)
-            }
-            elevation = dp(12).toFloat()
-        }
-        val glass = FrameLayout(this).apply {
+            elevation = dp(8).toFloat()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(palette.orbStart, palette.orbMiddle, palette.orbEnd)
+                intArrayOf(0xFF171322.toInt(), 0xFF08080D.toInt())
             ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(2), palette.orbStroke)
+                cornerRadius = dp(27).toFloat()
+                setStroke(dp(1), 0xAA8F78E7.toInt())
             }
         }
-        val cat = TextView(this).apply {
-            text = "🐱"
-            textSize = 63f
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setShadowLayer(dp(7).toFloat(), 0f, dp(3).toFloat(), 0x66302A42)
+            setPadding(dp(18), dp(10), dp(22), dp(10))
         }
-        glass.addView(cat, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER).apply {
-            bottomMargin = dp(18)
-        })
-        val hat = TextView(this).apply {
-            text = "🎅"
-            textSize = 33f
-            gravity = Gravity.CENTER
+        val powerRing = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFF171225.toInt())
+                setStroke(dp(1), 0xAA9C86F4.toInt())
+            }
+            elevation = dp(3).toFloat()
         }
-        glass.addView(hat, FrameLayout.LayoutParams(dp(62), dp(54), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = dp(3)
-        })
+        powerRing.addView(
+            NovaIconView(this, NovaIconKind.POWER, 0xFFE7DFFF.toInt()),
+            FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER)
+        )
+        content.addView(
+            powerRing,
+            LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(16) }
+        )
+
+        val textColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 12f
-            letterSpacing = 0.05f
-            gravity = Gravity.CENTER
+            textSize = 15f
+            letterSpacing = 0.055f
+            gravity = Gravity.START
             setTextColor(0xFFFFFFFF.toInt())
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                setColor(0x55201932)
-                cornerRadius = dp(14).toFloat()
-            }
         }
-        glass.addView(connectButtonLabel, FrameLayout.LayoutParams(
-            dp(128), dp(30), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        ).apply { bottomMargin = dp(18) })
-        outer.addView(glass, FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER))
-        val sparkle = TextView(this).apply {
-            text = "✦"
-            textSize = 19f
-            setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-        }
-        outer.addView(sparkle, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(14)
-            marginEnd = dp(21)
+        textColumn.addView(connectButtonLabel)
+        textColumn.addView(TextView(this).apply {
+            text = "ЗАПУСТИТЬ ЗАЩИЩЁННЫЙ КАНАЛ"
+            textSize = 8f
+            letterSpacing = 0.06f
+            setTextColor(0xFFAAA1BE.toInt())
+            setPadding(0, dp(4), 0, 0)
         })
+        content.addView(textColumn)
+        outer.addView(
+            content,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        )
+        NovaAnimations.attachPress(outer)
         return outer
     }
 
@@ -1377,6 +1419,7 @@ class MainActivity : Activity() {
         stopAmbientAnimations()
         executor.shutdownNow()
         diagnosticExecutor.shutdownNow()
+        geoExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()
         super.onDestroy()
     }

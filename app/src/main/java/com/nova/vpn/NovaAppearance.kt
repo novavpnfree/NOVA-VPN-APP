@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 enum class NovaTheme(val preferenceValue: String, val title: String) {
     PURPLE("purple", "NOVA Purple"),
-    DARK("dark", "Тёмная"),
+    DARK("dark", "AMOLED Black"),
     LIGHT("light", "Светлая")
 }
 
@@ -49,26 +49,26 @@ object NovaAppearance {
 
     fun palette(context: Context): NovaPalette = when (selected(context)) {
         NovaTheme.PURPLE -> NovaPalette(
-            0xFF0A0816.toInt(), 0xFF0A0816.toInt(), 0xFF17102D.toInt(), 0xFF0D0A1C.toInt(),
-            0xFF251A4C.toInt(), 0xFF29245A.toInt(), 0xFF321B50.toInt(),
-            0xFF17132A.toInt(), 0xFF211A3A.toInt(), 0xFFF4F0FF.toInt(), 0xFFA89EBB.toInt(),
-            0xFFB99BFF.toInt(), 0x665B4B81.toInt(), 0xFF8065C8.toInt(), 0x557F6CE2,
-            0xFF46317C.toInt(), 0xFF2B2050.toInt(), 0xE51B1730.toInt(), 0xD5151128.toInt(),
-            0xE51B1730.toInt(), 0xD5151128.toInt(), 0xDB20183B.toInt(),
-            0xE52C2050.toInt(), 0xD0191430.toInt(), 0x778B70D0,
-            0xFF17102D.toInt(), 0xFFD6C3FF.toInt(), 0xFF9271E9.toInt(), 0xFF4F35A2.toInt(),
-            0xFFEFE7FF.toInt(), 0xFFB6ED76.toInt(), 0xFFFFCF71.toInt(), false
+            0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF05040A.toInt(), 0xFF000000.toInt(),
+            0xFF08050F.toInt(), 0xFF0A0714.toInt(), 0xFF030307.toInt(),
+            0xFF08080D.toInt(), 0xFF101018.toInt(), 0xFFF6F4FF.toInt(), 0xFF9995A6.toInt(),
+            0xFFB9A1FF.toInt(), 0x55483D61, 0xFF705C9A.toInt(), 0x558C79D8,
+            0xFF211831.toInt(), 0xFF100D1A.toInt(), 0xF00A0910.toInt(), 0xF0050509.toInt(),
+            0xEF09080F.toInt(), 0xEA06060B.toInt(), 0xE5080810.toInt(),
+            0xFF332347.toInt(), 0xFF171020.toInt(), 0x887B69B2,
+            0xFF07070C.toInt(), 0xFFDACBFF.toInt(), 0xFFA48CE8.toInt(), 0xFF5E4A9F.toInt(),
+            0xFFF2ECFF.toInt(), 0xFFB6ED76.toInt(), 0xFFFFCF71.toInt(), false
         )
         NovaTheme.DARK -> NovaPalette(
-            0xFF080B12.toInt(), 0xFF080B12.toInt(), 0xFF111827.toInt(), 0xFF090D16.toInt(),
-            0xFF17283C.toInt(), 0xFF1B3048.toInt(), 0xFF142A3B.toInt(),
-            0xFF111826.toInt(), 0xFF1B2637.toInt(), 0xFFEAF1FA.toInt(), 0xFF91A0B5.toInt(),
-            0xFF72C9F3.toInt(), 0x663C526B, 0xFF437B9B.toInt(), 0x5572C9F3,
-            0xFF17415A.toInt(), 0xFF102A3C.toInt(), 0xFF172131.toInt(), 0xFF111A28.toInt(),
-            0xFF121D2C.toInt(), 0xFF101A28.toInt(), 0xFF172235.toInt(),
-            0xFF205273.toInt(), 0xFF17364F.toInt(), 0xFF477F9F.toInt(),
-            0xFF102033.toInt(), 0xFF9BE3FF.toInt(), 0xFF4EACD8.toInt(), 0xFF1E648D.toInt(),
-            0xFFD9F5FF.toInt(), 0xFF82D6A1.toInt(), 0xFFFFC77A.toInt(), false
+            0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF03070B.toInt(), 0xFF000000.toInt(),
+            0xFF03090E.toInt(), 0xFF041019.toInt(), 0xFF020407.toInt(),
+            0xFF070A0E.toInt(), 0xFF0C1118.toInt(), 0xFFF1F7FF.toInt(), 0xFF909EAE.toInt(),
+            0xFF70D6F5.toInt(), 0x553B6172, 0xFF3F829B.toInt(), 0x5570D6F5,
+            0xFF123A49.toInt(), 0xFF0A222C.toInt(), 0xF0060B10.toInt(), 0xF003060A.toInt(),
+            0xEF070C12.toInt(), 0xEA04080D.toInt(), 0xE5060A10.toInt(),
+            0xFF153C4C.toInt(), 0xFF0A2430.toInt(), 0x8860C5E6,
+            0xFF060A0F.toInt(), 0xFFB9F2FF.toInt(), 0xFF53BCD9.toInt(), 0xFF165A72.toInt(),
+            0xFFE4FAFF.toInt(), 0xFF82D6A1.toInt(), 0xFFFFC77A.toInt(), false
         )
         NovaTheme.LIGHT -> NovaPalette(
             0xFFF2F4FA.toInt(), 0xFFF8F9FD.toInt(), 0xFFE9EDF6.toInt(), 0xFFF3F5FA.toInt(),
