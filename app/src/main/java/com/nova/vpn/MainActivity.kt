@@ -1207,7 +1207,7 @@ class MainActivity : Activity() {
             textSize = 16f
             letterSpacing = 0.04f
             gravity = Gravity.CENTER
-            setTextColor(textColor)
+            setTextColor(0xFFFFFFFF.toInt())
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
         inner.addView(
@@ -1229,13 +1229,13 @@ class MainActivity : Activity() {
             this.text = text
             textSize = 12f
             letterSpacing = 0.04f
-            setTextColor(textColor)
+            setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xE52C2050.toInt(), 0xD0191430.toInt())
+                intArrayOf(palette.buttonStart, palette.buttonEnd)
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), 0x778B70D0.toInt())
+                setStroke(dp(1), palette.buttonStroke)
             }
             isAllCaps = false
             minHeight = dp(52)
