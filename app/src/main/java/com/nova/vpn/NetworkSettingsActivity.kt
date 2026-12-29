@@ -504,6 +504,11 @@ class NetworkSettingsActivity : Activity() {
                     ipv6Enabled = ipv6Switch.isChecked
                 )
             )
+        }.onFailure {
+            android.util.Log.e("NOVASettings", "Не удалось сохранить IP-протоколы", it)
+        }
+
+        runCatching {
             val dnsServers = ConnectionPreferencesStore.parseDnsInput(dnsInput.text.toString())
             ConnectionPreferencesStore.save(
                 this,
@@ -514,6 +519,12 @@ class NetworkSettingsActivity : Activity() {
                     tlsFingerprintMasking = tlsMaskSwitch.isChecked
                 )
             )
+        }.onFailure {
+            Toast.makeText(this, it.message ?: "Проверьте DNS-адреса", Toast.LENGTH_SHORT).show()
+            android.util.Log.e("NOVASettings", "Не удалось сохранить DNS и параметры соединения", it)
+        }
+
+        runCatching {
             RoutingSettingsStore.save(
                 this,
                 RoutingSettings(
@@ -530,7 +541,7 @@ class NetworkSettingsActivity : Activity() {
                 )
             )
         }.onFailure {
-            android.util.Log.e("NOVASettings", "Не удалось сохранить настройки", it)
+            android.util.Log.e("NOVASettings", "Не удалось сохранить маршрутизацию", it)
         }
     }
 
