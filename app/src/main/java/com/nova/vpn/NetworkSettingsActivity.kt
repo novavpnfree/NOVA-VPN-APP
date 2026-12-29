@@ -23,6 +23,13 @@ import android.widget.TextView
 import android.widget.Toast
 
 class NetworkSettingsActivity : Activity() {
+    private val palette: NovaPalette get() = NovaAppearance.palette(this)
+    private val bg: Int get() = palette.background
+    private val panel: Int get() = palette.panel
+    private val panelLight: Int get() = palette.panelLight
+    private val white: Int get() = palette.text
+    private val muted: Int get() = palette.muted
+    private val ice: Int get() = palette.accent
     private val bg = 0xFF0A0816.toInt()
     private val panel = 0xFF17132A.toInt()
     private val panelLight = 0xFF211A3A.toInt()
@@ -44,6 +51,8 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var killSwitchToggle: Switch
     private lateinit var killSwitchStatusText: TextView
     private var updatingKillSwitchUi = false
+    private lateinit var themeSummary: TextView
+    private lateinit var excludedCountriesSummary: TextView
 
     private var appMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private var siteMode = RoutingMode.ONLY_SELECTED_VIA_VPN
@@ -57,8 +66,7 @@ class NetworkSettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+        applySystemBars()
 
         val network = NetworkSettingsStore.load(this)
         initialRouting = RoutingSettingsStore.load(this)
@@ -82,6 +90,17 @@ class NetworkSettingsActivity : Activity() {
             letterSpacing = 0.08f
             setPadding(0, dp(5), 0, dp(20))
         })
+
+        val appearanceCard = card()
+        root.addView(appearanceCard, margin(bottom = 13))
+        appearanceCard.addView(text("ТЕМА ПРИЛОЖЕНИЯ", 10f, ice, true))
+        themeSummary = text(NovaAppearance.selected(this).title, 13f, white, true).apply {
+            setPadding(0, dp(8), 0, dp(9))
+        }
+        appearanceCard.addView(themeSummary)
+        val chooseThemeButton = button("ВЫБРАТЬ ТЕМУ")
+        appearanceCard.addView(chooseThemeButton)
+        chooseThemeButton.setOnClickListener { chooseTheme() }
 
         val killSwitchCard = card()
         root.addView(killSwitchCard, margin(bottom = 13))
@@ -151,6 +170,23 @@ class NetworkSettingsActivity : Activity() {
 
 
 
+        val countryCard = card()
+        root.addView(countryCard, margin(bottom = 13))
+        countryCard.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 10f, ice, true))
+        excludedCountriesSummary = text("", 12f, white).apply {
+            setPadding(0, dp(8), 0, dp(9))
+        }
+        countryCard.addView(excludedCountriesSummary)
+        countryCard.addView(text(
+            "Перед выбором узла NOVA определяет страну IP-адреса VPN-сервера. " +
+                "Серверы из выбранных стран и адреса без подтверждённой геолокации не используются.",
+            11f, muted
+        ).apply { setPadding(0, 0, 0, dp(9)) })
+        val chooseCountriesButton = button("ВЫБРАТЬ СТРАНЫ")
+        countryCard.addView(chooseCountriesButton)
+        chooseCountriesButton.setOnClickListener { chooseExcludedCountries() }
+        updateExcludedCountriesSummary()
+
         val ipCard = card()
         root.addView(ipCard, margin(bottom = 13))
         ipCard.addView(text("IP-ПРОТОКОЛЫ", 10f, ice, true))
@@ -211,7 +247,7 @@ class NetworkSettingsActivity : Activity() {
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             background = rounded(panelLight, 13)
-            backgroundTintList = ColorStateList.valueOf(0xFF6652A5.toInt())
+            backgroundTintList = ColorStateList.valueOf(palette.strongBorder)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         siteCard.addView(domainsInput, margin(top = 10))
@@ -332,7 +368,7 @@ class NetworkSettingsActivity : Activity() {
             enabled -> "ВКЛЮЧЁН · сработает при потере сервера"
             else -> "ВЫКЛЮЧЕН"
         }
-        killSwitchStatusText.setTextColor(if (blocking) 0xFFFFCE86.toInt() else if (enabled) ice else muted)
+        killSwitchStatusText.setTextColor(if (blocking) palette.warning else if (enabled) ice else muted)
     }
 
     private fun openHappSubscription() {
@@ -349,6 +385,75 @@ class NetworkSettingsActivity : Activity() {
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
+
+    private fun chooseTheme() {
+        val themes = NovaTheme.values()
+        val selectedIndex = themes.indexOf(NovaAppearance.selected(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Тема NOVA VPN")
+            .setSingleChoiceItems(themes.map { it.title }.toTypedArray(), selectedIndex) { dialog, which ->
+                val selected = themes[which]
+                NovaAppearance.save(this, selected)
+                themeSummary.text = selected.title
+                dialog.dismiss()
+                recreate()
+            }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
+    }
+
+    private fun chooseExcludedCountries() {
+        val options = ExcludedCountryStore.availableCountries()
+        val selected = ExcludedCountryStore.load(this).toMutableSet()
+        val checked = BooleanArray(options.size) { options[it].code in selected }
+        AlertDialog.Builder(this)
+            .setTitle("Исключить страны")
+            .setMultiChoiceItems(options.map { it.title }.toTypedArray(), checked) { _, which, isChecked ->
+                val code = options[which].code
+                if (isChecked) selected.add(code) else selected.remove(code)
+            }
+            .setPositiveButton("СОХРАНИТЬ") { _, _ ->
+                ExcludedCountryStore.save(this, selected)
+                updateExcludedCountriesSummary()
+                Toast.makeText(
+                    this,
+                    "Список стран сохранён. Переподключите VPN для применения.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNeutralButton("СБРОСИТЬ") { _, _ ->
+                ExcludedCountryStore.save(this, emptySet())
+                updateExcludedCountriesSummary()
+                Toast.makeText(this, "Исключение стран отключено.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
+    }
+
+    private fun updateExcludedCountriesSummary() {
+        if (!::excludedCountriesSummary.isInitialized) return
+        val selected = ExcludedCountryStore.load(this)
+        val names = ExcludedCountryStore.availableCountries()
+            .filter { it.code in selected }
+            .map { it.name }
+        excludedCountriesSummary.text = when {
+            names.isEmpty() -> "Не выбраны · фильтр выключен"
+            names.size <= 3 -> names.joinToString(", ")
+            else -> names.take(3).joinToString(", ") + " и ещё " + (names.size - 3)
+        }
+    }
+
+    private fun applySystemBars() {
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        val flags = if (palette.lightSystemBars) {
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                } else 0
+        } else 0
+        window.decorView.systemUiVisibility = flags
     }
 
     private fun chooseApplications() {
@@ -419,7 +524,7 @@ class NetworkSettingsActivity : Activity() {
         background = GradientDrawable().apply {
             setColor(panel)
             cornerRadius = dp(19).toFloat()
-            setStroke(dp(1), 0x665B4B81.toInt())
+            setStroke(dp(1), palette.border)
         }
     }
 
@@ -440,7 +545,7 @@ class NetworkSettingsActivity : Activity() {
             background = GradientDrawable().apply {
                 setColor(panelLight)
                 cornerRadius = dp(13).toFloat()
-                setStroke(dp(1), 0xFF344D6B.toInt())
+                setStroke(dp(1), palette.strongBorder)
             }
             minHeight = dp(46)
             stateListAnimator = null
@@ -465,6 +570,7 @@ class NetworkSettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        applySystemBars()
         updateKillSwitchUi()
         updateBackgroundStatus()
     }
