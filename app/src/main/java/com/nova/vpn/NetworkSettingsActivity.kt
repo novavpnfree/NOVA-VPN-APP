@@ -14,6 +14,9 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -46,14 +49,30 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var killSwitchStatusText: TextView
     private var updatingKillSwitchUi = false
     private lateinit var themeSummary: TextView
+    private lateinit var dnsInput: EditText
+    private lateinit var optimizeUnstableSwitch: Switch
+    private lateinit var preferIpv6Switch: Switch
+    private lateinit var tlsMaskSwitch: Switch
+    private lateinit var russianBypassSwitch: Switch
+    private lateinit var bankingBypassSwitch: Switch
+    private lateinit var russianAppsSummary: TextView
+    private lateinit var bankingAppsSummary: TextView
+    private lateinit var subscriptionsSummary: TextView
+    private val russianPackages = mutableSetOf<String>()
+    private val bankingPackages = mutableSetOf<String>()
+    private var updatingBypassUi = false
 
     private var appMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private var siteMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private val selectedPackages = mutableSetOf<String>()
     private var initialRouting = RoutingSettings()
+    private var initialConnectionPreferences = ConnectionPreferences()
     private var uiReady = false
 
     private val delayedDomainSave = Runnable {
+        if (uiReady) persistSettings()
+    }
+    private val delayedConnectionSave = Runnable {
         if (uiReady) persistSettings()
     }
 
@@ -63,21 +82,23 @@ class NetworkSettingsActivity : Activity() {
 
         val network = NetworkSettingsStore.load(this)
         initialRouting = RoutingSettingsStore.load(this)
+        initialConnectionPreferences = ConnectionPreferencesStore.load(this)
         appMode = initialRouting.appMode
         siteMode = initialRouting.siteMode
         selectedPackages += initialRouting.packages
+        russianPackages += initialRouting.russianPackages
+        bankingPackages += initialRouting.bankingPackages
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(bg)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             isFillViewport = true
+            clipToPadding = false
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(22), dp(20), dp(30))
         }
         scroll.addView(root)
-        setContentView(scroll)
-
         root.addView(text("НАСТРОЙКИ NOVA", 25f, white, true))
         root.addView(text("СЕТЬ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
             letterSpacing = 0.08f
@@ -94,6 +115,49 @@ class NetworkSettingsActivity : Activity() {
         val chooseThemeButton = button("ВЫБРАТЬ ТЕМУ")
         appearanceCard.addView(chooseThemeButton)
         chooseThemeButton.setOnClickListener { chooseTheme() }
+
+        val connectionCard = card()
+        root.addView(connectionCard, margin(bottom = 13))
+        connectionCard.addView(text("СОЕДИНЕНИЕ", 10f, ice, true))
+        connectionCard.addView(text(
+            "СЕТЕВОЙ DNS · ПО УМОЛЧАНИЮ ЯНДЕКС",
+            10f, white, true
+        ).apply { setPadding(0, dp(11), 0, dp(6)) })
+        dnsInput = EditText(this).apply {
+            setText(initialConnectionPreferences.dnsServers.joinToString("\n"))
+            hint = "77.88.8.8\n77.88.8.1"
+            setHintTextColor(muted)
+            setTextColor(white)
+            textSize = 14f
+            minLines = 2
+            maxLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            background = rounded(panelLight, 13)
+            backgroundTintList = ColorStateList.valueOf(palette.strongBorder)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        connectionCard.addView(dnsInput, margin(bottom = 8))
+        optimizeUnstableSwitch = switchRow(
+            "Оптимизация нестабильных сетей",
+            initialConnectionPreferences.optimizeUnstableNetworks
+        )
+        preferIpv6Switch = switchRow(
+            "Предпочитать IPv6",
+            initialConnectionPreferences.preferIpv6
+        )
+        tlsMaskSwitch = switchRow(
+            "Маскировка TLS · uTLS Chrome",
+            initialConnectionPreferences.tlsFingerprintMasking
+        )
+        connectionCard.addView(optimizeUnstableSwitch, margin(top = 3))
+        connectionCard.addView(preferIpv6Switch, margin(top = 3))
+        connectionCard.addView(tlsMaskSwitch, margin(top = 3))
+        connectionCard.addView(text(
+            "Оптимизация включает более частые TCP keep-alive. IPv6 используется при доступности сети. " +
+                "uTLS меняет отпечаток TLS ClientHello только у TLS/Reality-серверов; это не гарантирует маскировку VPN.",
+            10f, muted
+        ).apply { setPadding(0, dp(8), 0, 0) })
 
         val killSwitchCard = card()
         root.addView(killSwitchCard, margin(bottom = 13))
@@ -175,6 +239,56 @@ class NetworkSettingsActivity : Activity() {
             11f, muted
         ).apply { setPadding(0, dp(10), 0, 0) })
 
+        val russianCard = card()
+        root.addView(russianCard, margin(bottom = 13))
+        russianCard.addView(text("ОБХОД РОССИЙСКИХ ПРИЛОЖЕНИЙ", 10f, ice, true))
+        russianBypassSwitch = switchRow(
+            "Направлять выбранные приложения напрямую",
+            initialRouting.bypassRussianAppsEnabled
+        )
+        russianCard.addView(russianBypassSwitch, margin(top = 8))
+        russianAppsSummary = text(russianPackages.size.toString() + " приложений выбрано", 11f, muted)
+            .apply { setPadding(0, dp(7), 0, dp(7)) }
+        russianCard.addView(russianAppsSummary)
+        val chooseRussianApps = button("ВЫБРАТЬ ПРИЛОЖЕНИЯ")
+        russianCard.addView(chooseRussianApps)
+        chooseRussianApps.setOnClickListener {
+            choosePackageSet(
+                "Российские приложения для обхода",
+                russianPackages
+            ) {
+                russianPackages.clear()
+                russianPackages.addAll(it)
+                russianAppsSummary.text = russianPackages.size.toString() + " приложений выбрано"
+                persistSettings()
+            }
+        }
+
+        val bankingCard = card()
+        root.addView(bankingCard, margin(bottom = 13))
+        bankingCard.addView(text("ОБХОД БАНКОВСКИХ ПРИЛОЖЕНИЙ", 10f, ice, true))
+        bankingBypassSwitch = switchRow(
+            "Направлять выбранные приложения напрямую",
+            initialRouting.bypassBankingAppsEnabled
+        )
+        bankingCard.addView(bankingBypassSwitch, margin(top = 8))
+        bankingAppsSummary = text(bankingPackages.size.toString() + " приложений выбрано", 11f, muted)
+            .apply { setPadding(0, dp(7), 0, dp(7)) }
+        bankingCard.addView(bankingAppsSummary)
+        val chooseBankingApps = button("ВЫБРАТЬ ПРИЛОЖЕНИЯ")
+        bankingCard.addView(chooseBankingApps)
+        chooseBankingApps.setOnClickListener {
+            choosePackageSet(
+                "Банковские приложения для обхода",
+                bankingPackages
+            ) {
+                bankingPackages.clear()
+                bankingPackages.addAll(it)
+                bankingAppsSummary.text = bankingPackages.size.toString() + " приложений выбрано"
+                persistSettings()
+            }
+        }
+
         val appCard = card()
         root.addView(appCard, margin(bottom = 13))
         appCard.addView(text("ПРИЛОЖЕНИЯ", 10f, ice, true))
@@ -228,6 +342,28 @@ class NetworkSettingsActivity : Activity() {
         }
         siteCard.addView(domainsInput, margin(top = 10))
 
+        val feedsCard = card()
+        root.addView(feedsCard, margin(bottom = 13))
+        feedsCard.addView(text("МОИ ПОДПИСКИ", 10f, ice, true))
+        subscriptionsSummary = text("", 12f, white).apply {
+            setPadding(0, dp(7), 0, dp(9))
+        }
+        feedsCard.addView(subscriptionsSummary)
+        feedsCard.addView(text(
+            "Добавь HTTPS-ссылку на свою VLESS / VMess / Trojan / SS / Hysteria2 / TUIC-подписку. " +
+                "Она будет обновляться вместе с выбранным режимом ЧС или БС.",
+            10f, muted
+        ).apply { setPadding(0, 0, 0, dp(9)) })
+        val feedActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val addFeedButton = button("ДОБАВИТЬ")
+        val manageFeedsButton = button("УПРАВЛЯТЬ")
+        feedActions.addView(addFeedButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        feedActions.addView(manageFeedsButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        feedsCard.addView(feedActions)
+        addFeedButton.setOnClickListener { addUserSubscription() }
+        manageFeedsButton.setOnClickListener { manageUserSubscriptions() }
+        updateSubscriptionSummary()
+
         val backgroundCard = card()
         root.addView(backgroundCard, margin(bottom = 13))
         backgroundCard.addView(text("РАБОТА В ФОНОВОМ РЕЖИМЕ", 10f, ice, true))
@@ -246,9 +382,22 @@ class NetworkSettingsActivity : Activity() {
             11f, muted
         ).apply { setPadding(0, dp(10), 0, 0) })
 
+        val screen = FrameLayout(this).apply { setBackgroundColor(bg) }
+        screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
+        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        shell.addView(
+            NovaBottomNavigation.create(this, NovaTab.SETTINGS),
+            LinearLayout.LayoutParams(-1, dp(78))
+        )
+        screen.addView(shell, FrameLayout.LayoutParams(-1, -1))
+        setContentView(screen)
+
         attachAutoSave()
         uiReady = true
         updateBackgroundStatus()
+        updateSubscriptionSummary()
+        updateBypassSummaries()
     }
 
     private fun attachAutoSave() {
@@ -276,6 +425,50 @@ class NetworkSettingsActivity : Activity() {
         sitesSwitch.setOnCheckedChangeListener { _, _ ->
             if (uiReady) persistSettings()
         }
+        optimizeUnstableSwitch.setOnCheckedChangeListener { _, _ ->
+            if (uiReady) persistSettings()
+        }
+        preferIpv6Switch.setOnCheckedChangeListener { _, checked ->
+            if (!uiReady) return@setOnCheckedChangeListener
+            if (checked && !ipv6Switch.isChecked) ipv6Switch.isChecked = true
+            persistSettings()
+        }
+        tlsMaskSwitch.setOnCheckedChangeListener { _, _ ->
+            if (uiReady) persistSettings()
+        }
+        russianBypassSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!uiReady || updatingBypassUi) return@setOnCheckedChangeListener
+            persistSettings()
+            if (checked && russianPackages.isEmpty()) {
+                choosePackageSet("Российские приложения для обхода", russianPackages) {
+                    russianPackages.clear()
+                    russianPackages.addAll(it)
+                    updateBypassSummaries()
+                    persistSettings()
+                }
+            }
+        }
+        bankingBypassSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!uiReady || updatingBypassUi) return@setOnCheckedChangeListener
+            persistSettings()
+            if (checked && bankingPackages.isEmpty()) {
+                choosePackageSet("Банковские приложения для обхода", bankingPackages) {
+                    bankingPackages.clear()
+                    bankingPackages.addAll(it)
+                    updateBypassSummaries()
+                    persistSettings()
+                }
+            }
+        }
+        dnsInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!uiReady) return
+                handler.removeCallbacks(delayedConnectionSave)
+                handler.postDelayed(delayedConnectionSave, 450L)
+            }
+        })
         domainsInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -311,6 +504,16 @@ class NetworkSettingsActivity : Activity() {
                     ipv6Enabled = ipv6Switch.isChecked
                 )
             )
+            val dnsServers = ConnectionPreferencesStore.parseDnsInput(dnsInput.text.toString())
+            ConnectionPreferencesStore.save(
+                this,
+                ConnectionPreferences(
+                    dnsServers = dnsServers,
+                    optimizeUnstableNetworks = optimizeUnstableSwitch.isChecked,
+                    preferIpv6 = preferIpv6Switch.isChecked,
+                    tlsFingerprintMasking = tlsMaskSwitch.isChecked
+                )
+            )
             RoutingSettingsStore.save(
                 this,
                 RoutingSettings(
@@ -319,7 +522,11 @@ class NetworkSettingsActivity : Activity() {
                     domains = domains,
                     appEnabled = appsSwitch.isChecked,
                     appMode = appMode,
-                    packages = selectedPackages.toSet()
+                    packages = selectedPackages.toSet(),
+                    bypassRussianAppsEnabled = russianBypassSwitch.isChecked,
+                    russianPackages = russianPackages.toSet(),
+                    bypassBankingAppsEnabled = bankingBypassSwitch.isChecked,
+                    bankingPackages = bankingPackages.toSet()
                 )
             )
         }.onFailure {
@@ -389,6 +596,143 @@ class NetworkSettingsActivity : Activity() {
                 } else 0
         } else 0
         window.decorView.systemUiVisibility = flags
+    }
+
+    private fun choosePackageSet(
+        title: String,
+        current: Set<String>,
+        onSaved: (Set<String>) -> Unit
+    ) {
+        val apps = InstalledAppsLoader.load(this)
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "Не найдены приложения с иконкой запуска", Toast.LENGTH_LONG).show()
+            return
+        }
+        val selected = current.toMutableSet()
+        val checked = BooleanArray(apps.size) { apps[it].packageName in selected }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMultiChoiceItems(apps.map { it.label }.toTypedArray(), checked) { _, which, isChecked ->
+                val packageName = apps[which].packageName
+                if (isChecked) selected.add(packageName) else selected.remove(packageName)
+            }
+            .setPositiveButton("СОХРАНИТЬ") { _, _ -> onSaved(selected.toSet()) }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
+    }
+
+    private fun updateBypassSummaries() {
+        if (::russianAppsSummary.isInitialized) {
+            russianAppsSummary.text = russianPackages.size.toString() + " приложений выбрано"
+        }
+        if (::bankingAppsSummary.isInitialized) {
+            bankingAppsSummary.text = bankingPackages.size.toString() + " приложений выбрано"
+        }
+    }
+
+    private fun addUserSubscription() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Название (например, Мой сервер)"
+            setTextColor(white)
+            setHintTextColor(muted)
+            singleLine = true
+        }
+        val urlInput = EditText(this).apply {
+            hint = "https://example.com/sub"
+            setTextColor(white)
+            setHintTextColor(muted)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_URI
+            singleLine = true
+        }
+        val modeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+        }
+        val blacklistRadio = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "ЧС"
+            setTextColor(white)
+            isChecked = SubscriptionManager.loadMode(this@NetworkSettingsActivity) == SubscriptionMode.BLACKLIST
+        }
+        val whitelistRadio = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "БС"
+            setTextColor(white)
+            isChecked = !blacklistRadio.isChecked
+        }
+        modeGroup.addView(blacklistRadio)
+        modeGroup.addView(whitelistRadio)
+        box.addView(nameInput)
+        box.addView(urlInput)
+        box.addView(text("Добавить в режим:", 11f, muted).apply { setPadding(0, dp(7), 0, 0) })
+        box.addView(modeGroup)
+        AlertDialog.Builder(this)
+            .setTitle("Новая подписка")
+            .setView(box)
+            .setPositiveButton("ДОБАВИТЬ") { _, _ ->
+                val mode = if (whitelistRadio.isChecked) SubscriptionMode.WHITELIST else SubscriptionMode.BLACKLIST
+                runCatching {
+                    UserSubscriptionStore.add(
+                        this,
+                        nameInput.text.toString(),
+                        urlInput.text.toString(),
+                        mode
+                    )
+                }.onSuccess { added ->
+                    updateSubscriptionSummary()
+                    Toast.makeText(
+                        this,
+                        if (added) "Подписка добавлена. Нажми «Обновить» на главной."
+                        else "Такая ссылка уже добавлена в этот режим.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "Проверьте HTTPS-ссылку", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
+    }
+
+    private fun manageUserSubscriptions() {
+        val sources = UserSubscriptionStore.load(this)
+        if (sources.isEmpty()) {
+            Toast.makeText(this, "Пользовательские подписки ещё не добавлены.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = sources.map {
+            it.name + "\n" + it.mode.shortTitle + " · " + it.url
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Мои подписки · удаление")
+            .setItems(labels) { _, which ->
+                val source = sources[which]
+                AlertDialog.Builder(this)
+                    .setTitle("Удалить подписку?")
+                    .setMessage(source.name)
+                    .setPositiveButton("УДАЛИТЬ") { _, _ ->
+                        UserSubscriptionStore.remove(this, source.name)
+                        updateSubscriptionSummary()
+                        Toast.makeText(this, "Подписка удалена.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("ОТМЕНА", null)
+                    .show()
+            }
+            .setNegativeButton("ЗАКРЫТЬ", null)
+            .show()
+    }
+
+    private fun updateSubscriptionSummary() {
+        if (!::subscriptionsSummary.isInitialized) return
+        val sources = UserSubscriptionStore.load(this)
+        val blacklist = sources.count { it.mode == SubscriptionMode.BLACKLIST }
+        val whitelist = sources.count { it.mode == SubscriptionMode.WHITELIST }
+        subscriptionsSummary.text =
+            "Всего: " + sources.size + " · ЧС: " + blacklist + " · БС: " + whitelist
     }
 
     private fun chooseApplications() {
@@ -484,6 +828,7 @@ class NetworkSettingsActivity : Activity() {
             }
             minHeight = dp(46)
             stateListAnimator = null
+            NovaAnimations.attachPress(this)
         }
 
     private fun rounded(color: Int, radius: Int) =
@@ -513,6 +858,7 @@ class NetworkSettingsActivity : Activity() {
     override fun onPause() {
         if (uiReady) {
             handler.removeCallbacks(delayedDomainSave)
+            handler.removeCallbacks(delayedConnectionSave)
             persistSettings()
         }
         super.onPause()
@@ -520,6 +866,7 @@ class NetworkSettingsActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(delayedDomainSave)
+        handler.removeCallbacks(delayedConnectionSave)
         super.onDestroy()
     }
 }
