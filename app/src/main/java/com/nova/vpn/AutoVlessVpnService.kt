@@ -1687,24 +1687,7 @@ class AutoVlessVpnService :
         val activeId = VpnStatus.activeConnectionId.value
         val allCandidates = ConnectionStore.loadSubscriptionCandidates(this)
             .filterNot { it.id == activeId }
-        val excludedCountries = ExcludedCountryStore.load(this)
-        val countryCheck = if (excludedCountries.isNotEmpty()) {
-            ServerCountryVerifier.filterCandidates(
-                this,
-                allCandidates,
-                allowNetworkLookup = false
-            )
-        } else null
-        val countryAllowedCandidates = countryCheck?.allowed ?: allCandidates
-        if (countryCheck != null) {
-            DiagnosticLogStore.append(
-                this,
-                "Автопереключение: геофильтр подтвердил " + countryCheck.verified +
-                    ", исключил " + countryCheck.excluded +
-                    ", без кэша пропустил " + countryCheck.unknown
-            )
-        }
-        val candidates = spreadFailoverCandidates(countryAllowedCandidates, MAX_FAILOVER_CANDIDATES)
+        val candidates = spreadFailoverCandidates(allCandidates, MAX_FAILOVER_CANDIDATES)
         if (candidates.isEmpty()) {
             if (KillSwitchManager.isEnabled(this)) {
                 enterKillSwitchMode(currentSessionStartId, activeConfig)

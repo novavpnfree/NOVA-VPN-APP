@@ -46,7 +46,6 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var killSwitchStatusText: TextView
     private var updatingKillSwitchUi = false
     private lateinit var themeSummary: TextView
-    private lateinit var excludedCountriesSummary: TextView
 
     private var appMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private var siteMode = RoutingMode.ONLY_SELECTED_VIA_VPN
@@ -163,23 +162,6 @@ class NetworkSettingsActivity : Activity() {
         }
 
 
-
-        val countryCard = card()
-        root.addView(countryCard, margin(bottom = 13))
-        countryCard.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 10f, ice, true))
-        excludedCountriesSummary = text("", 12f, white).apply {
-            setPadding(0, dp(8), 0, dp(9))
-        }
-        countryCard.addView(excludedCountriesSummary)
-        countryCard.addView(text(
-            "Перед выбором узла NOVA определяет страну IP-адреса VPN-сервера. " +
-                "Серверы из выбранных стран и адреса без подтверждённой геолокации не используются.",
-            11f, muted
-        ).apply { setPadding(0, 0, 0, dp(9)) })
-        val chooseCountriesButton = button("ВЫБРАТЬ СТРАНЫ")
-        countryCard.addView(chooseCountriesButton)
-        chooseCountriesButton.setOnClickListener { chooseExcludedCountries() }
-        updateExcludedCountriesSummary()
 
         val ipCard = card()
         root.addView(ipCard, margin(bottom = 13))
@@ -395,47 +377,6 @@ class NetworkSettingsActivity : Activity() {
             }
             .setNegativeButton("ОТМЕНА", null)
             .show()
-    }
-
-    private fun chooseExcludedCountries() {
-        val options = ExcludedCountryStore.availableCountries()
-        val selected = ExcludedCountryStore.load(this).toMutableSet()
-        val checked = BooleanArray(options.size) { options[it].code in selected }
-        AlertDialog.Builder(this)
-            .setTitle("Исключить страны")
-            .setMultiChoiceItems(options.map { it.title }.toTypedArray(), checked) { _, which, isChecked ->
-                val code = options[which].code
-                if (isChecked) selected.add(code) else selected.remove(code)
-            }
-            .setPositiveButton("СОХРАНИТЬ") { _, _ ->
-                ExcludedCountryStore.save(this, selected)
-                updateExcludedCountriesSummary()
-                Toast.makeText(
-                    this,
-                    "Список стран сохранён. Переподключите VPN для применения.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            .setNeutralButton("СБРОСИТЬ") { _, _ ->
-                ExcludedCountryStore.save(this, emptySet())
-                updateExcludedCountriesSummary()
-                Toast.makeText(this, "Исключение стран отключено.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("ОТМЕНА", null)
-            .show()
-    }
-
-    private fun updateExcludedCountriesSummary() {
-        if (!::excludedCountriesSummary.isInitialized) return
-        val selected = ExcludedCountryStore.load(this)
-        val names = ExcludedCountryStore.availableCountries()
-            .filter { it.code in selected }
-            .map { it.name }
-        excludedCountriesSummary.text = when {
-            names.isEmpty() -> "Не выбраны · фильтр выключен"
-            names.size <= 3 -> names.joinToString(", ")
-            else -> names.take(3).joinToString(", ") + " и ещё " + (names.size - 3)
-        }
     }
 
     private fun applySystemBars() {

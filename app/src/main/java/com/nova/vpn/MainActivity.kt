@@ -526,33 +526,7 @@ class MainActivity : Activity() {
                         publish("Добавлено серверов: ${refresh.added}.")
                     }
                 }
-                var candidatePool = spreadCandidates(candidates)
-                val excludedCountries = ExcludedCountryStore.load(this)
-                if (excludedCountries.isNotEmpty()) {
-                    publish("Проверяю страны IP-адресов VPN-серверов…")
-                    val countryCheck = ServerCountryVerifier.filterCandidates(
-                        this,
-                        candidatePool,
-                        allowNetworkLookup = true
-                    ) { checked, total ->
-                        if (checked % 40 == 0) {
-                            publish("Проверка страны серверов: $checked/$total…")
-                        }
-                    }
-                    candidatePool = countryCheck.allowed
-                    publish(
-                        "Проверка IP: определены " + countryCheck.verified +
-                            ", исключены " + countryCheck.excluded +
-                            ", без геоданных пропущены " + countryCheck.unknown + "."
-                    )
-                    if (candidatePool.isEmpty()) {
-                        publish(
-                            "Нет серверов с подтверждённой страной вне списка исключений. " +
-                                "Проверьте интернет или измените список стран."
-                        )
-                        return@execute
-                    }
-                }
+                val candidatePool = spreadCandidates(candidates)
                 // Probe a whole wave of servers concurrently. TCP-only pings are used
                 // for ordering; UDP-only Hysteria2/TUIC nodes remain available as fallbacks.
                 val pingResults = SubscriptionManager.pingCandidates(
