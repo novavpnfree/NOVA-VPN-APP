@@ -50,6 +50,10 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var killSwitchStatusText: TextView
     private var updatingKillSwitchUi = false
     private lateinit var themeSummary: TextView
+    private lateinit var generalContent: LinearLayout
+    private lateinit var connectionContent: LinearLayout
+    private lateinit var generalTabButton: Button
+    private lateinit var connectionTabButton: Button
     private lateinit var dnsInput: EditText
     private lateinit var optimizeUnstableSwitch: Switch
     private lateinit var preferIpv6Switch: Switch
@@ -103,11 +107,39 @@ class NetworkSettingsActivity : Activity() {
         root.addView(text("НАСТРОЙКИ NOVA", 25f, white, true))
         root.addView(text("СЕТЬ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
             letterSpacing = 0.08f
-            setPadding(0, dp(5), 0, dp(20))
+            setPadding(0, dp(5), 0, dp(12))
         })
 
+        val settingsTabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        generalTabButton = button("ОСНОВНЫЕ")
+        connectionTabButton = button("СОЕДИНЕНИЕ")
+        settingsTabRow.addView(
+            generalTabButton,
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(5) }
+        )
+        settingsTabRow.addView(
+            connectionTabButton,
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) }
+        )
+        root.addView(settingsTabRow, margin(bottom = 12))
+
+        generalContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        connectionContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        root.addView(generalContent)
+        root.addView(connectionContent)
+        generalTabButton.setOnClickListener { selectSettingsTab(connection = false) }
+        connectionTabButton.setOnClickListener { selectSettingsTab(connection = true) }
+
         val appearanceCard = card()
-        root.addView(appearanceCard, margin(bottom = 13))
+        generalContent.addView(appearanceCard, margin(bottom = 13))
         appearanceCard.addView(text("ТЕМА ПРИЛОЖЕНИЯ", 10f, ice, true))
         themeSummary = text(NovaAppearance.selected(this).title, 13f, white, true).apply {
             setPadding(0, dp(8), 0, dp(9))
@@ -118,7 +150,7 @@ class NetworkSettingsActivity : Activity() {
         chooseThemeButton.setOnClickListener { chooseTheme() }
 
         val connectionCard = card()
-        root.addView(connectionCard, margin(bottom = 13))
+        connectionContent.addView(connectionCard, margin(bottom = 13))
         connectionCard.addView(text("СОЕДИНЕНИЕ", 10f, ice, true))
         connectionCard.addView(text(
             "СЕТЕВОЙ DNS · ПО УМОЛЧАНИЮ ЯНДЕКС",
@@ -161,7 +193,7 @@ class NetworkSettingsActivity : Activity() {
         ).apply { setPadding(0, dp(8), 0, 0) })
 
         val killSwitchCard = card()
-        root.addView(killSwitchCard, margin(bottom = 13))
+        generalContent.addView(killSwitchCard, margin(bottom = 13))
         val killSwitchHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -215,7 +247,7 @@ class NetworkSettingsActivity : Activity() {
 
         if (SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST) {
             val happCard = card()
-            root.addView(happCard, margin(bottom = 13))
+            generalContent.addView(happCard, margin(bottom = 13))
             happCard.addView(text("ЗАЩИЩЁННАЯ ПОДПИСКА · HAPP", 10f, ice, true))
             happCard.addView(text(
                 "Ссылка crypt5 открывается в Happ. NOVA не расшифровывает эту защищённую подписку.",
@@ -229,7 +261,7 @@ class NetworkSettingsActivity : Activity() {
 
 
         val ipCard = card()
-        root.addView(ipCard, margin(bottom = 13))
+        connectionContent.addView(ipCard, margin(bottom = 13))
         ipCard.addView(text("IP-ПРОТОКОЛЫ", 10f, ice, true))
         ipv4Switch = switchRow("IPv4", network.ipv4Enabled)
         ipv6Switch = switchRow("IPv6", network.ipv6Enabled)
@@ -241,7 +273,7 @@ class NetworkSettingsActivity : Activity() {
         ).apply { setPadding(0, dp(10), 0, 0) })
 
         val russianCard = card()
-        root.addView(russianCard, margin(bottom = 13))
+        generalContent.addView(russianCard, margin(bottom = 13))
         russianCard.addView(text("ОБХОД РОССИЙСКИХ ПРИЛОЖЕНИЙ", 10f, ice, true))
         russianBypassSwitch = switchRow(
             "Направлять выбранные приложения напрямую",
@@ -266,7 +298,7 @@ class NetworkSettingsActivity : Activity() {
         }
 
         val bankingCard = card()
-        root.addView(bankingCard, margin(bottom = 13))
+        generalContent.addView(bankingCard, margin(bottom = 13))
         bankingCard.addView(text("ОБХОД БАНКОВСКИХ ПРИЛОЖЕНИЙ", 10f, ice, true))
         bankingBypassSwitch = switchRow(
             "Направлять выбранные приложения напрямую",
@@ -291,7 +323,7 @@ class NetworkSettingsActivity : Activity() {
         }
 
         val appCard = card()
-        root.addView(appCard, margin(bottom = 13))
+        generalContent.addView(appCard, margin(bottom = 13))
         appCard.addView(text("ПРИЛОЖЕНИЯ", 10f, ice, true))
         appsSwitch = switchRow("Включить правила для приложений", initialRouting.appEnabled)
         appCard.addView(appsSwitch, margin(top = 9))
@@ -314,7 +346,7 @@ class NetworkSettingsActivity : Activity() {
         appsButton.setOnClickListener { chooseApplications() }
 
         val siteCard = card()
-        root.addView(siteCard, margin(bottom = 13))
+        generalContent.addView(siteCard, margin(bottom = 13))
         siteCard.addView(text("ДОМЕНЫ И САЙТЫ", 10f, ice, true))
         sitesSwitch = switchRow("Включить правила для сайтов", initialRouting.siteEnabled)
         siteCard.addView(sitesSwitch, margin(top = 9))
@@ -344,7 +376,7 @@ class NetworkSettingsActivity : Activity() {
         siteCard.addView(domainsInput, margin(top = 10))
 
         val feedsCard = card()
-        root.addView(feedsCard, margin(bottom = 13))
+        generalContent.addView(feedsCard, margin(bottom = 13))
         feedsCard.addView(text("МОИ ПОДПИСКИ", 10f, ice, true))
         subscriptionsSummary = text("", 12f, white).apply {
             setPadding(0, dp(7), 0, dp(9))
@@ -366,7 +398,7 @@ class NetworkSettingsActivity : Activity() {
         updateSubscriptionSummary()
 
         val backgroundCard = card()
-        root.addView(backgroundCard, margin(bottom = 13))
+        generalContent.addView(backgroundCard, margin(bottom = 13))
         backgroundCard.addView(text("РАБОТА В ФОНОВОМ РЕЖИМЕ", 10f, ice, true))
         backgroundStatus = text("", 12f, muted).apply {
             setPadding(0, dp(9), 0, dp(9))
@@ -378,7 +410,7 @@ class NetworkSettingsActivity : Activity() {
             BackgroundAccessHelper.requestBatteryExemption(this)
         }
 
-        root.addView(text(
+        generalContent.addView(text(
             "Для применения новых правил переподключите VPN.",
             11f, muted
         ).apply { setPadding(0, dp(10), 0, 0) })
@@ -394,11 +426,43 @@ class NetworkSettingsActivity : Activity() {
         screen.addView(shell, FrameLayout.LayoutParams(-1, -1))
         setContentView(screen)
 
+        selectSettingsTab(connection = false)
         attachAutoSave()
         uiReady = true
         updateBackgroundStatus()
         updateSubscriptionSummary()
         updateBypassSummaries()
+    }
+
+    private fun selectSettingsTab(connection: Boolean) {
+        if (!::generalContent.isInitialized || !::connectionContent.isInitialized) return
+        val target = if (connection) connectionContent else generalContent
+        val hidden = if (connection) generalContent else connectionContent
+
+        hidden.animate().cancel()
+        target.animate().cancel()
+        hidden.animate()
+            .alpha(0f)
+            .translationY(dp(7).toFloat())
+            .setDuration(100L)
+            .withEndAction {
+                hidden.visibility = View.GONE
+                target.visibility = View.VISIBLE
+                target.alpha = 0f
+                target.translationY = dp(7).toFloat()
+                target.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .start()
+            }
+            .start()
+
+        generalTabButton.alpha = if (connection) 0.68f else 1f
+        connectionTabButton.alpha = if (connection) 1f else 0.68f
+        generalTabButton.text = if (connection) "ОСНОВНЫЕ" else "✓ ОСНОВНЫЕ"
+        connectionTabButton.text = if (connection) "✓ СОЕДИНЕНИЕ" else "СОЕДИНЕНИЕ"
     }
 
     private fun attachAutoSave() {
@@ -413,6 +477,9 @@ class NetworkSettingsActivity : Activity() {
         }
         ipv6Switch.setOnCheckedChangeListener { _, checked ->
             if (!uiReady) return@setOnCheckedChangeListener
+            if (!checked && preferIpv6Switch.isChecked) {
+                preferIpv6Switch.isChecked = false
+            }
             if (!checked && !ipv4Switch.isChecked) {
                 ipv6Switch.isChecked = true
                 Toast.makeText(this, "Оставь включённым IPv4 или IPv6", Toast.LENGTH_SHORT).show()

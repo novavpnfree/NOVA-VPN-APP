@@ -733,17 +733,21 @@ class MainActivity : Activity() {
     private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> {
         if (candidates.size <= MAX_AUTOPICK_CANDIDATES) return candidates
 
-        // Stored subscriptions can contain thousands of old entries. Sample evenly
-        // through the whole list so new feeds near the end are checked too.
-        val selected = LinkedHashMap<String, SavedConnection>()
+        // Sample evenly so recently added feeds are represented, but always retain
+        // the user's explicitly selected server even when it falls outside the sample.
+        val sampled = LinkedHashMap<String, SavedConnection>()
         for (index in 0 until MAX_AUTOPICK_CANDIDATES) {
             val position = (((index + 0.5) * candidates.size) / MAX_AUTOPICK_CANDIDATES)
                 .toInt()
                 .coerceIn(0, candidates.lastIndex)
             val candidate = candidates[position]
-            selected.putIfAbsent(candidate.id, candidate)
+            sampled.putIfAbsent(candidate.id, candidate)
         }
-        return selected.values.toList()
+        val selectedServer = ConnectionStore.selectedId(this)
+            ?.let { id -> candidates.firstOrNull { it.id == id } }
+        if (selectedServer == null) return sampled.values.toList()
+        sampled.putIfAbsent(selectedServer.id, selectedServer)
+        return listOf(selectedServer) + sampled.values.filterNot { it.id == selectedServer.id }
     }
 
     private fun waitForVpnState(timeoutMs: Long): Boolean {
