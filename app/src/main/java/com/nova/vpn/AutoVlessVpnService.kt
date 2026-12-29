@@ -324,9 +324,12 @@ class AutoVlessVpnService :
     private fun restoreLastSuccessfulConnection(startId: Int) {
         if (commandServer != null || isStarting) return
         val candidates = ConnectionStore.loadSubscriptionCandidates(this)
+        val selectedId = ConnectionStore.selectedId(this)
+        val selected = candidates.firstOrNull { it.id == selectedId }
         val lastId = ConnectionStore.lastSuccessfulId(this)
-        val remembered = candidates.firstOrNull { it.id == lastId }
-        val ordered = listOfNotNull(remembered) + candidates.filterNot { it.id == remembered?.id }
+        val remembered = candidates.firstOrNull { it.id == lastId && it.id != selected?.id }
+        val ordered = listOfNotNull(selected, remembered) +
+            candidates.filterNot { it.id == selected?.id || it.id == remembered?.id }
 
         for (candidate in ordered) {
             try {
@@ -335,9 +338,13 @@ class AutoVlessVpnService :
                     profile,
                     RoutingSettingsStore.load(this)
                 )
-                val config = NetworkConfigTransformer.apply(
+                val networkConfig = NetworkConfigTransformer.apply(
                     rawConfig,
                     NetworkSettingsStore.load(this)
+                )
+                val config = ConnectionPreferencesTransformer.apply(
+                    networkConfig,
+                    ConnectionPreferencesStore.load(this)
                 )
                 if (LibboxValidator.validate(config).isFailure) continue
                 DiagnosticLogStore.append(this, "Восстановление постоянного VPN: ${candidate.name}")
@@ -1726,9 +1733,13 @@ class AutoVlessVpnService :
                     profile,
                     RoutingSettingsStore.load(this)
                 )
-                val config = NetworkConfigTransformer.apply(
+                val networkConfig = NetworkConfigTransformer.apply(
                     rawConfig,
                     NetworkSettingsStore.load(this)
+                )
+                val config = ConnectionPreferencesTransformer.apply(
+                    networkConfig,
+                    ConnectionPreferencesStore.load(this)
                 )
                 if (LibboxValidator.validate(config).isFailure) continue
                 val server = commandServer ?: return
