@@ -222,7 +222,7 @@ object ServerCountryVerifier {
         val encodedIp = URLEncoder.encode(ip, Charsets.UTF_8.name())
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL("https://ipwho.is/$encodedIp?fields=success,country,country_code")
+            val opened = (URL("https://ipwho.is/$encodedIp?fields=success,country,country_code")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -232,8 +232,9 @@ object ServerCountryVerifier {
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "NOVA-VPN-Android/0.3")
             }
-            if (connection.responseCode !in 200..299) return null
-            val json = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            connection = opened
+            if (opened.responseCode !in 200..299) return null
+            val json = opened.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val response = JSONObject(json)
             if (!response.optBoolean("success", false)) return null
             val code = response.optString("country_code").trim().uppercase(Locale.ROOT)
