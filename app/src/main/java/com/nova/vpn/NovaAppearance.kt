@@ -55,7 +55,7 @@ object NovaAppearance {
             0xFFB9A1FF.toInt(), 0x55483D61, 0xFF705C9A.toInt(), 0x558C79D8,
             0xFF211831.toInt(), 0xFF100D1A.toInt(), 0xF00A0910.toInt(), 0xF0050509.toInt(),
             0xEF09080F.toInt(), 0xEA06060B.toInt(), 0xE5080810.toInt(),
-            0xFF332347.toInt(), 0xFF171020.toInt(), 0x887B69B2,
+            0xFF332347.toInt(), 0xFF171020.toInt(), 0x887B69B2.toInt(),
             0xFF07070C.toInt(), 0xFFDACBFF.toInt(), 0xFFA48CE8.toInt(), 0xFF5E4A9F.toInt(),
             0xFFF2ECFF.toInt(), 0xFFB6ED76.toInt(), 0xFFFFCF71.toInt(), false
         )
@@ -66,7 +66,7 @@ object NovaAppearance {
             0xFF70D6F5.toInt(), 0x553B6172, 0xFF3F829B.toInt(), 0x5570D6F5,
             0xFF123A49.toInt(), 0xFF0A222C.toInt(), 0xF0060B10.toInt(), 0xF003060A.toInt(),
             0xEF070C12.toInt(), 0xEA04080D.toInt(), 0xE5060A10.toInt(),
-            0xFF153C4C.toInt(), 0xFF0A2430.toInt(), 0x8860C5E6,
+            0xFF153C4C.toInt(), 0xFF0A2430.toInt(), 0x8860C5E6.toInt(),
             0xFF060A0F.toInt(), 0xFFB9F2FF.toInt(), 0xFF53BCD9.toInt(), 0xFF165A72.toInt(),
             0xFFE4FAFF.toInt(), 0xFF82D6A1.toInt(), 0xFFFFC77A.toInt(), false
         )
