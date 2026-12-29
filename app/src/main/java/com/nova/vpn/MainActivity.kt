@@ -49,6 +49,12 @@ class MainActivity : Activity() {
     private val diagnosticExecutor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
     private val geoExecutor = Executors.newSingleThreadExecutor()
+    private val connectionSnapshotExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var connectionSnapshotById: Map<String, SavedConnection> = emptyMap()
+    private var connectionSnapshotMode: SubscriptionMode? = null
+    private var connectionSnapshotRequestedMode: SubscriptionMode? = null
+    private var connectionSnapshotRequestId = 0L
+    private var serverScreenOpening = false
     private var geoLookupConnectionId: String? = null
     private var connectionPulse: AnimatorSet? = null
     private var idlePulse: AnimatorSet? = null
@@ -118,8 +124,8 @@ class MainActivity : Activity() {
 
         val screen = FrameLayout(this).apply { background = backgroundGradient }
         screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
-        routeMapView = NovaRouteMapView(this).apply { alpha = 0.92f }
-        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, dp(390), Gravity.TOP))
+        routeMapView = NovaRouteMapView(this).apply { alpha = 0.96f }
+        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, dp(230), Gravity.TOP))
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -180,11 +186,11 @@ class MainActivity : Activity() {
         whitelistModeCard = createModeCard(SubscriptionMode.WHITELIST)
         modeRow.addView(
             blacklistModeCard,
-            LinearLayout.LayoutParams(0, dp(72), 1f).apply { marginEnd = dp(5) }
+            LinearLayout.LayoutParams(0, dp(80), 1f).apply { marginEnd = dp(5) }
         )
         modeRow.addView(
             whitelistModeCard,
-            LinearLayout.LayoutParams(0, dp(72), 1f).apply { marginStart = dp(5) }
+            LinearLayout.LayoutParams(0, dp(80), 1f).apply { marginStart = dp(5) }
         )
         page.addView(modeRow, marginParams(bottom = 12))
         updateModeSelection()
@@ -195,11 +201,11 @@ class MainActivity : Activity() {
         statusCard.addView(label("СОСТОЯНИЕ VPN", 9f, mutedColor, true).apply {
             letterSpacing = 0.12f
         })
-        stateText = label("Отключено", 19f, textColor, true).apply {
+        stateText = label("Отключено", 20f, textColor, true).apply {
             setPadding(0, dp(4), 0, 0)
         }
         statusCard.addView(stateText)
-        detailText = label("Защищённый канал готов к запуску.", 11f, mutedColor).apply {
+        detailText = label("Защищённый канал готов к запуску.", 12f, mutedColor).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(2), 0, 0)
@@ -210,8 +216,10 @@ class MainActivity : Activity() {
         connectButton = createConnectControl()
         page.addView(
             connectButton,
-            LinearLayout.LayoutParams(dp(252), dp(86)).apply {
+            LinearLayout.LayoutParams(-1, dp(82)).apply {
                 gravity = Gravity.CENTER
+                leftMargin = dp(12)
+                rightMargin = dp(12)
                 topMargin = dp(9)
                 bottomMargin = dp(8)
             }
@@ -221,7 +229,7 @@ class MainActivity : Activity() {
             handleConnectionButtonClick()
         }
 
-        page.addView(label("ЗАЩИЩЁННЫЙ КАНАЛ NOVA", 9f, mutedColor, true).apply {
+        page.addView(label("ЗАЩИЩЁННЫЙ КАНАЛ NOVA", 10f, mutedColor, true).apply {
             gravity = Gravity.CENTER
             letterSpacing = 0.13f
             setPadding(0, dp(1), 0, dp(11))
@@ -244,7 +252,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         serverCard.addView(serverText)
-        serverCard.addView(label("Нажми, чтобы выбрать", 9f, accentColor).apply {
+        serverCard.addView(label("Нажми, чтобы выбрать", 10f, accentColor).apply {
             setPadding(0, dp(3), 0, 0)
         })
         serverCard.setOnClickListener { openServers() }
@@ -258,14 +266,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, 0)
         }
         sessionCard.addView(sessionText)
-        sessionCard.addView(label("Время подключения", 9f, mutedColor).apply {
+        sessionCard.addView(label("Время подключения", 10f, mutedColor).apply {
             setPadding(0, dp(3), 0, 0)
         })
 
-        serverAndSession.addView(serverCard, LinearLayout.LayoutParams(0, dp(88), 1f).apply {
+        serverAndSession.addView(serverCard, LinearLayout.LayoutParams(0, dp(94), 1f).apply {
             marginEnd = dp(5)
         })
-        serverAndSession.addView(sessionCard, LinearLayout.LayoutParams(0, dp(88), 1f).apply {
+        serverAndSession.addView(sessionCard, LinearLayout.LayoutParams(0, dp(94), 1f).apply {
             marginStart = dp(5)
         })
         page.addView(serverAndSession, marginParams(bottom = 9))
@@ -275,19 +283,19 @@ class MainActivity : Activity() {
         }
         nodesText = label("Серверов: 0", 14f, textColor, true)
         stats.addView(nodesText)
-        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 10f, mutedColor).apply {
+        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 11f, mutedColor).apply {
             setPadding(0, dp(3), 0, 0)
-            maxLines = 1
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         stats.addView(sourceSummaryText)
-        lastRefreshText = label(lastRefreshSummary(), 9f, mutedColor).apply {
+        lastRefreshText = label(lastRefreshSummary(), 10f, mutedColor).apply {
             setPadding(0, dp(3), 0, 0)
-            maxLines = 1
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         stats.addView(lastRefreshText)
-        diagnosticText = label("Интернет и Telegram ещё не проверялись.", 9f, mutedColor).apply {
+        diagnosticText = label("Интернет и Telegram ещё не проверялись.", 10f, mutedColor).apply {
             setPadding(0, dp(4), 0, 0)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -303,17 +311,17 @@ class MainActivity : Activity() {
         diagnosticButton = button("ПРОВЕРИТЬ")
         actionRow.addView(
             refreshButton,
-            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) }
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) }
         )
         actionRow.addView(
             diagnosticButton,
-            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) }
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(5) }
         )
         page.addView(actionRow, marginParams(bottom = 9))
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
         diagnosticButton.setOnClickListener { runDiagnostics() }
 
-        page.addView(label("NOVA VPN  ·  v" + BuildConfig.VERSION_NAME, 9f, mutedColor).apply {
+        page.addView(label("NOVA VPN  ·  v" + BuildConfig.VERSION_NAME, 10f, mutedColor).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(4))
         })
@@ -335,8 +343,20 @@ class MainActivity : Activity() {
         }
 
     private fun openServers() {
-        startActivity(Intent(this, ServersActivity::class.java))
-        overridePendingTransition(0, 0)
+        if (serverScreenOpening) return
+        serverScreenOpening = true
+        try {
+            startActivity(Intent(this, ServersActivity::class.java))
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        } catch (error: RuntimeException) {
+            serverScreenOpening = false
+            android.util.Log.e("NOVA", "Не удалось открыть экран серверов", error)
+            android.widget.Toast.makeText(
+                this,
+                "Не удалось открыть серверы: " + (error.message ?: "ошибка запуска"),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun sourceSummary(mode: SubscriptionMode): String {
@@ -363,9 +383,9 @@ class MainActivity : Activity() {
     private fun createModeCard(mode: SubscriptionMode): LinearLayout {
         val isBlacklist = mode == SubscriptionMode.BLACKLIST
         val title = label(if (isBlacklist) "ЧС" else "БС", 19f, textColor, true)
-        val subtitle = label(if (isBlacklist) "Чёрный список" else "Белый список", 10f, mutedColor)
+        val subtitle = label(if (isBlacklist) "Чёрный список" else "Белый список", 11f, mutedColor)
             .apply { setPadding(0, dp(1), 0, 0) }
-        val status = label("НАЖМИТЕ ДЛЯ ВЫБОРА", 8f, mutedColor, true).apply {
+        val status = label("НАЖМИТЕ ДЛЯ ВЫБОРА", 9f, mutedColor, true).apply {
             letterSpacing = 0.04f
             setPadding(0, dp(2), 0, 0)
         }
@@ -382,7 +402,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(13), dp(8), dp(13), dp(8))
-            minimumHeight = dp(72)
+            minimumHeight = dp(80)
             elevation = dp(3).toFloat()
             isClickable = true
             isFocusable = true
@@ -462,20 +482,35 @@ class MainActivity : Activity() {
         whitelistModeStatus.setTextColor(if (!blacklistSelected) accentColor else mutedColor)
         if (animate) {
             val activeCard = if (blacklistSelected) blacklistModeCard else whitelistModeCard
+            val inactiveCard = if (blacklistSelected) whitelistModeCard else blacklistModeCard
             activeCard.animate().cancel()
-            AnimatorSet().apply {
-                playTogether(
-                    ObjectAnimator.ofFloat(activeCard, View.SCALE_X, 0.97f, 1.025f, 1f).apply {
-                        duration = 360L
-                        interpolator = AccelerateDecelerateInterpolator()
-                    },
-                    ObjectAnimator.ofFloat(activeCard, View.SCALE_Y, 0.97f, 1.025f, 1f).apply {
-                        duration = 360L
-                        interpolator = AccelerateDecelerateInterpolator()
-                    }
-                )
-                start()
-            }
+            inactiveCard.animate().cancel()
+            activeCard.animate()
+                .alpha(0.86f)
+                .scaleX(0.975f)
+                .scaleY(0.975f)
+                .setDuration(100L)
+                .withEndAction {
+                    activeCard.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(300L)
+                        .setInterpolator(OvershootInterpolator(1.08f))
+                        .start()
+                }
+                .start()
+            inactiveCard.animate()
+                .alpha(0.76f)
+                .setDuration(100L)
+                .withEndAction {
+                    inactiveCard.animate()
+                        .alpha(0.92f)
+                        .setDuration(220L)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .start()
+                }
+                .start()
         }
     }
 
@@ -829,7 +864,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     refreshButton.isEnabled = !busy
                     refreshButton.alpha = if (busy) 0.55f else 1f
-                    updateNodeCount()
+                    updateNodeCount(force = true)
                     lastRefreshText.text = lastRefreshSummary()
 
                     if (result != null && showToast) {
@@ -1082,7 +1117,7 @@ class MainActivity : Activity() {
             VpnConnectionState.CONNECTED -> {
                 animateText(stateText, "Подключено")
                 val id = VpnStatus.activeConnectionId.value
-                val node = id?.let { ConnectionStore.find(this, it) }
+                val node = id?.let { connectionSnapshotById[it] }
                 animateText(serverText, node?.name ?: "Автоматически выбран")
                 val sessionPrefs = getSharedPreferences("nova_session", MODE_PRIVATE)
                 var startedAt = sessionPrefs.getLong("started_at", 0L)
@@ -1100,13 +1135,13 @@ class MainActivity : Activity() {
             }
             VpnConnectionState.CONNECTING -> {
                 animateText(stateText, "Подключаюсь…")
-                val chosen = ConnectionStore.selectedId(this)?.let { ConnectionStore.find(this, it) }
+                val chosen = ConnectionStore.selectedId(this)?.let { connectionSnapshotById[it] }
                 animateText(serverText, chosen?.name ?: "Авто")
             }
             VpnConnectionState.VERIFYING -> {
                 animateText(stateText, "Проверяю трафик…")
                 val id = VpnStatus.activeConnectionId.value
-                val node = id?.let { ConnectionStore.find(this, it) }
+                val node = id?.let { connectionSnapshotById[it] }
                 animateText(serverText, "Проверяю: ${node?.name ?: "сервер"}")
             }
             VpnConnectionState.ERROR -> {
@@ -1119,7 +1154,7 @@ class MainActivity : Activity() {
             }
             VpnConnectionState.DISCONNECTED -> {
                 animateText(stateText, "Отключено")
-                val chosen = ConnectionStore.selectedId(this)?.let { ConnectionStore.find(this, it) }
+                val chosen = ConnectionStore.selectedId(this)?.let { connectionSnapshotById[it] }
                 animateText(serverText, chosen?.name ?: "Авто")
                 getSharedPreferences("nova_session", MODE_PRIVATE).edit().remove("started_at").apply()
             }
@@ -1128,11 +1163,11 @@ class MainActivity : Activity() {
             sessionText.text = "00:00:00"
         }
         animateText(connectButtonLabel, when {
-            selectingAutomatically -> "ОТМЕНИТЬ\nПОДБОР"
-            VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ\nVPN"
+            selectingAutomatically -> "ОТМЕНИТЬ ПОДБОР"
+            VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ VPN"
             VpnStatus.state.value == VpnConnectionState.CONNECTING ||
                 VpnStatus.state.value == VpnConnectionState.VERIFYING -> "ПОДКЛЮЧЕНИЕ…"
-            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE -> "ПОДКЛЮЧИТЬ\nСНОВА"
+            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE -> "ПОДКЛЮЧИТЬ СНОВА"
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
         })
@@ -1160,22 +1195,26 @@ class MainActivity : Activity() {
             return
         }
         if (geoLookupConnectionId == id) return
-        val saved = ConnectionStore.find(this, id) ?: return
-        val profile = runCatching { ConnectionProfileParser.parse(saved.link) }.getOrNull() ?: return
-        geoLookupConnectionId = id
-        routeMapView.setDestinationPending()
-
-        val known = ServerLocationLookup.knownFromLabel(saved.name)
-        if (known != null) {
-            routeMapView.setDestination(known)
+        val saved = connectionSnapshotById[id]
+        if (saved == null) {
+            routeMapView.setDestinationPending()
             return
         }
 
+        geoLookupConnectionId = id
+        routeMapView.setDestinationPending()
         geoExecutor.execute {
-            val resolved = ServerLocationLookup.lookup(this, profile.host)
-                ?: ServerLocationLookup.knownFromLabel(profile.name.orEmpty())
+            val profile = runCatching {
+                ConnectionProfileParser.parse(saved.link)
+            }.getOrNull()
+            val resolved = ServerLocationLookup.knownFromLabel(saved.name)
+                ?: profile?.let {
+                    ServerLocationLookup.lookup(applicationContext, it.host)
+                        ?: ServerLocationLookup.knownFromLabel(it.name.orEmpty())
+                }
             runOnUiThread {
-                if (VpnStatus.state.value == VpnConnectionState.CONNECTED &&
+                if (!isFinishing && !isDestroyed &&
+                    VpnStatus.state.value == VpnConnectionState.CONNECTED &&
                     VpnStatus.activeConnectionId.value == id &&
                     ::routeMapView.isInitialized
                 ) {
@@ -1252,11 +1291,48 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateNodeCount() {
-        if (::nodesText.isInitialized) {
-            val mode = SubscriptionManager.loadMode(this)
-            nodesText.text = "Серверов ${mode.shortTitle}: ${ConnectionStore.loadSubscriptionCandidates(this, mode).size}"
-            if (::sourceSummaryText.isInitialized) sourceSummaryText.text = sourceSummary(mode)
+    private fun updateNodeCount(force: Boolean = false) {
+        if (!::nodesText.isInitialized) return
+        val mode = SubscriptionManager.loadMode(this)
+
+        if (!force && connectionSnapshotMode == mode) {
+            nodesText.text = "Серверов " + mode.shortTitle + ": " + connectionSnapshotById.size
+            if (::sourceSummaryText.isInitialized) {
+                sourceSummaryText.text = sourceSummary(mode)
+            }
+            return
+        }
+        if (!force && connectionSnapshotRequestedMode == mode) return
+
+        connectionSnapshotRequestedMode = mode
+        val requestId = ++connectionSnapshotRequestId
+        connectionSnapshotExecutor.execute {
+            val result = runCatching {
+                ConnectionStore.loadSubscriptionCandidates(applicationContext, mode)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != connectionSnapshotRequestId) {
+                    return@runOnUiThread
+                }
+                connectionSnapshotRequestedMode = null
+                if (SubscriptionManager.loadMode(this) != mode) return@runOnUiThread
+
+                result.onSuccess { connections ->
+                    connectionSnapshotById = connections.associateBy { it.id }
+                    connectionSnapshotMode = mode
+                    nodesText.text = "Серверов " + mode.shortTitle + ": " + connections.size
+                    if (::sourceSummaryText.isInitialized) {
+                        sourceSummaryText.text = sourceSummary(mode)
+                    }
+                    updateStatus()
+                }.onFailure { error ->
+                    android.util.Log.e("NOVA", "Не удалось загрузить локальные серверы", error)
+                    nodesText.text = "Серверов " + mode.shortTitle + ": —"
+                    if (::sourceSummaryText.isInitialized) {
+                        sourceSummaryText.text = "Не удалось прочитать локальный список серверов"
+                    }
+                }
+            }
         }
     }
 
@@ -1273,6 +1349,7 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            includeFontPadding = false
             gravity = Gravity.START
         }
 
@@ -1293,36 +1370,38 @@ class MainActivity : Activity() {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            elevation = dp(8).toFloat()
+            elevation = dp(7).toFloat()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF171322.toInt(), 0xFF08080D.toInt())
+                intArrayOf(0xD2262036.toInt(), 0xE00B0A12.toInt())
             ).apply {
-                cornerRadius = dp(27).toFloat()
-                setStroke(dp(1), 0xAA8F78E7.toInt())
+                cornerRadius = dp(25).toFloat()
+                setStroke(dp(1), 0xB28F79D8.toInt())
             }
+            foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
         }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(18), dp(10), dp(22), dp(10))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(15), dp(8), dp(17), dp(8))
         }
+
         val powerRing = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF171225.toInt())
-                setStroke(dp(1), 0xAA9C86F4.toInt())
+                setColor(0xB8211A32.toInt())
+                setStroke(dp(1), 0xA99E8BEA.toInt())
             }
-            elevation = dp(3).toFloat()
+            elevation = dp(2).toFloat()
         }
         powerRing.addView(
-            NovaIconView(this, NovaIconKind.POWER, 0xFFE7DFFF.toInt()),
-            FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER)
+            NovaIconView(this, NovaIconKind.POWER, 0xFFF0EAFF.toInt()),
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER)
         )
         content.addView(
             powerRing,
-            LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(16) }
+            LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(13) }
         )
 
         val textColumn = LinearLayout(this).apply {
@@ -1331,21 +1410,27 @@ class MainActivity : Activity() {
         }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 15f
-            letterSpacing = 0.055f
+            textSize = 14f
+            letterSpacing = 0.025f
             gravity = Gravity.START
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
             setTextColor(0xFFFFFFFF.toInt())
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
         textColumn.addView(connectButtonLabel)
         textColumn.addView(TextView(this).apply {
             text = "ЗАПУСТИТЬ ЗАЩИЩЁННЫЙ КАНАЛ"
-            textSize = 8f
-            letterSpacing = 0.06f
-            setTextColor(0xFFAAA1BE.toInt())
+            textSize = 9f
+            letterSpacing = 0.025f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+            setTextColor(0xFFBDB4D0.toInt())
             setPadding(0, dp(4), 0, 0)
         })
-        content.addView(textColumn)
+        content.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(
             content,
             FrameLayout.LayoutParams(
@@ -1405,11 +1490,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        serverScreenOpening = false
         if (displayedTheme != null && displayedTheme != NovaAppearance.selected(this)) {
             displayedTheme = NovaAppearance.selected(this)
             recreate()
             return
         }
+        updateNodeCount(force = connectionSnapshotMode == SubscriptionManager.loadMode(this))
         startAmbientAnimations()
         if (::connectButton.isInitialized) updateConnectionAnimation()
     }
@@ -1420,6 +1507,8 @@ class MainActivity : Activity() {
         executor.shutdownNow()
         diagnosticExecutor.shutdownNow()
         geoExecutor.shutdownNow()
+        connectionSnapshotRequestId++
+        connectionSnapshotExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()
         super.onDestroy()
     }

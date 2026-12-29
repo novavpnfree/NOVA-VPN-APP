@@ -1,0 +1,4 @@
+Map geometry: Natural Earth, 1:110m Admin 0 – Countries.
+Source: https://github.com/nvkelso/natural-earth-vector
+Natural Earth vector data is public domain.
+The map is rendered locally from bundled country-boundary geometry; no map API key or live tile request is required.

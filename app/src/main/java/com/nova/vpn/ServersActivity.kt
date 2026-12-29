@@ -22,6 +22,9 @@ class ServersActivity : Activity() {
     private var ordered: List<SavedConnection> = emptyList()
     private var pingById: Map<String, Long> = emptyMap()
     private var pinging = false
+    private var loadRequestId = 0
+    private var visibleCount = 30
+    private val pageSize = 30
 
     private lateinit var list: LinearLayout
     private lateinit var countText: TextView
@@ -72,12 +75,16 @@ class ServersActivity : Activity() {
             mode = SubscriptionMode.BLACKLIST
             SubscriptionManager.saveMode(this, mode)
             resetPing()
+            visibleCount = pageSize
+            updateModeButtons()
             reloadCandidates()
         }
         whitelistButton.setOnClickListener {
             mode = SubscriptionMode.WHITELIST
             SubscriptionManager.saveMode(this, mode)
             resetPing()
+            visibleCount = pageSize
+            updateModeButtons()
             reloadCandidates()
         }
 
@@ -113,29 +120,62 @@ class ServersActivity : Activity() {
             LinearLayout.LayoutParams(-1, dp(78))
         )
         setContentView(root)
+        animateButton(blacklistButton)
+        animateButton(whitelistButton)
         animateButton(pingButton)
         animateButton(refreshButton)
         animateButton(connectButton)
     }
 
     private fun reloadCandidates() {
-        val result = runCatching {
-            ConnectionStore.loadSubscriptionCandidates(this, mode)
+        val requestedMode = mode
+        val requestId = ++loadRequestId
+        countText.text = "Загружаю серверы " + requestedMode.shortTitle + "…"
+        list.removeAllViews()
+        list.addView(card().apply {
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            addView(text("Загружаю локальный список серверов…", 13f, palette.text, true))
+            addView(text("Экран остаётся доступным во время загрузки.", 11f, palette.muted).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
+        }, margin(bottom = 9))
+
+        executor.execute {
+            val result = runCatching {
+                ConnectionStore.loadSubscriptionCandidates(applicationContext, requestedMode)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || requestId != loadRequestId || requestedMode != mode) {
+                    return@runOnUiThread
+                }
+
+                result.onSuccess { connections ->
+                    candidates = connections
+                    ordered = connections
+                    visibleCount = pageSize
+                    updateModeButtons()
+                    renderList()
+                }.onFailure { error ->
+                    android.util.Log.e("NOVAServers", "Не удалось загрузить серверы", error)
+                    candidates = emptyList()
+                    ordered = emptyList()
+                    countText.text = "Не удалось загрузить список"
+                    list.removeAllViews()
+                    list.addView(card().apply {
+                        setPadding(dp(14), dp(14), dp(14), dp(14))
+                        addView(text("Не удалось прочитать список серверов.", 13f, palette.text, true))
+                        addView(text(error.message ?: "Проверь локальные данные и повтори загрузку.", 11f, palette.muted).apply {
+                            setPadding(0, dp(5), 0, 0)
+                        })
+                    }, margin(bottom = 9))
+                    Toast.makeText(
+                        this,
+                        "Ошибка списка серверов: " + (error.message ?: "ошибка данных"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
-        candidates = result.getOrElse { error ->
-            android.util.Log.e("NOVAServers", "Не удалось загрузить серверы", error)
-            Toast.makeText(
-                this,
-                "Не удалось загрузить список: " + (error.message ?: "ошибка данных"),
-                Toast.LENGTH_LONG
-            ).show()
-            emptyList()
-        }
-        ordered = candidates
-        if (::blacklistButton.isInitialized && ::whitelistButton.isInitialized) {
-            updateModeButtons()
-        }
-        if (::list.isInitialized) renderList()
     }
 
     private fun showOpenError(error: Exception) {
@@ -198,7 +238,7 @@ class ServersActivity : Activity() {
             return
         }
 
-        ordered.forEach { server ->
+        ordered.take(visibleCount).forEach { server ->
             val profile = runCatching { ConnectionProfileParser.parse(server.link) }.getOrNull()
             val isSelected = server.id == selectedId
             val isActive = server.id == activeId
@@ -244,6 +284,17 @@ class ServersActivity : Activity() {
             list.addView(row, margin(bottom = 9))
             NovaAnimations.attachPress(row)
         }
+
+        if (ordered.size > visibleCount) {
+            val remaining = ordered.size - visibleCount
+            val nextPage = button("ПОКАЗАТЬ ЕЩЁ " + minOf(pageSize, remaining) + " · ОСТАЛОСЬ " + remaining)
+            nextPage.setOnClickListener {
+                visibleCount = (visibleCount + pageSize).coerceAtMost(ordered.size)
+                renderList()
+            }
+            list.addView(nextPage, margin(top = 4, bottom = 12))
+            NovaAnimations.attachPress(nextPage)
+        }
     }
 
     private fun sortByPing() {
@@ -253,43 +304,69 @@ class ServersActivity : Activity() {
         pingButton.text = "ПРОВЕРЯЮ…"
         countText.text = "Проверяю отклик серверов…"
         executor.execute {
-            val results = SubscriptionManager.pingCandidates(
-                candidates.take(600),
-                maxConcurrent = 14,
-                timeoutMs = 18_000L,
-                connectTimeoutMs = 2_000
-            )
-            val rankedIds = results.mapTo(HashSet()) { it.connection.id }
-            val remaining = candidates.filterNot { it.id in rankedIds }
-            val ranked = results.map { it.connection }
+            val result = runCatching {
+                SubscriptionManager.pingCandidates(
+                    candidates.take(600),
+                    maxConcurrent = 14,
+                    timeoutMs = 18_000L,
+                    connectTimeoutMs = 2_000
+                )
+            }
             runOnUiThread {
-                pingById = results.associate { it.connection.id to it.latencyMs }
-                ordered = ranked + remaining
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 pinging = false
                 pingButton.isEnabled = true
                 pingButton.text = "↻  ПИНГ"
-                countText.text = "Отвечают: " + ranked.size + " · остальные внизу списка"
+                if (result.isFailure) {
+                    val error = result.exceptionOrNull()
+                    android.util.Log.e("NOVAServers", "Проверка отклика завершилась ошибкой", error)
+                    countText.text = "Не удалось проверить отклик"
+                    Toast.makeText(this, error?.message ?: "Ошибка проверки серверов", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+
+                val results = result.getOrThrow()
+                val rankedIds = results.mapTo(HashSet()) { it.connection.id }
+                val remaining = candidates.filterNot { it.id in rankedIds }
+                val ranked = results.map { it.connection }
+                pingById = results.associate { it.connection.id to it.latencyMs }
+                ordered = ranked + remaining
+                visibleCount = pageSize
+                countText.text = "Отвечают: " + ranked.size + " · остальные ниже"
                 renderList()
             }
         }
     }
 
     private fun refreshSubscriptions() {
-        if (pinging) return
+        if (pinging || !refreshButton.isEnabled) return
+        val requestedMode = mode
         refreshButton.isEnabled = false
         refreshButton.text = "ЗАГРУЗКА…"
         executor.execute {
-            val result = runCatching { SubscriptionManager.refresh(this, mode) }
+            val result = runCatching {
+                SubscriptionManager.refresh(applicationContext, requestedMode)
+            }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 refreshButton.isEnabled = true
                 refreshButton.text = "ОБНОВИТЬ"
-                result.onSuccess {
+                if (result.isSuccess) {
                     resetPing()
                     reloadCandidates()
-                    Toast.makeText(this, "Добавлено серверов: " + it.added, Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(this, "Не удалось обновить подписки: " + (it.message ?: "ошибка"),
-                        Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this,
+                        "Добавлено серверов: " + result.getOrThrow().added,
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    val error = result.exceptionOrNull()
+                    android.util.Log.e("NOVAServers", "Не удалось обновить подписки", error)
+                    Toast.makeText(
+                        this,
+                        "Не удалось обновить подписки: " + (error?.message ?: "ошибка"),
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
@@ -317,7 +394,7 @@ class ServersActivity : Activity() {
 
     private fun button(value: String) = Button(this).apply {
         text = value
-        textSize = 10f
+        textSize = 11.5f
         isAllCaps = false
         setTextColor(0xFFFFFFFF.toInt())
         background = GradientDrawable(
@@ -351,10 +428,18 @@ class ServersActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        reloadCandidates()
+        val savedMode = SubscriptionManager.loadMode(this)
+        if (savedMode != mode) {
+            mode = savedMode
+            resetPing()
+            visibleCount = pageSize
+            updateModeButtons()
+            reloadCandidates()
+        }
     }
 
     override fun onDestroy() {
+        loadRequestId++
         executor.shutdownNow()
         super.onDestroy()
     }
