@@ -33,8 +33,13 @@ class ServersActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applySystemBars()
-        buildUi()
-        reloadCandidates()
+        try {
+            buildUi()
+            reloadCandidates()
+        } catch (error: Exception) {
+            android.util.Log.e("NOVAServers", "Не удалось открыть список серверов", error)
+            showOpenError(error)
+        }
     }
 
     private fun buildUi() {
@@ -100,8 +105,7 @@ class ServersActivity : Activity() {
                 android.content.Intent(this, MainActivity::class.java)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
-            overridePendingTransition(0, 0)
-            finish()
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
 
         column.addView(
@@ -115,10 +119,55 @@ class ServersActivity : Activity() {
     }
 
     private fun reloadCandidates() {
-        candidates = ConnectionStore.loadSubscriptionCandidates(this, mode)
+        val result = runCatching {
+            ConnectionStore.loadSubscriptionCandidates(this, mode)
+        }
+        candidates = result.getOrElse { error ->
+            android.util.Log.e("NOVAServers", "Не удалось загрузить серверы", error)
+            Toast.makeText(
+                this,
+                "Не удалось загрузить список: " + (error.message ?: "ошибка данных"),
+                Toast.LENGTH_LONG
+            ).show()
+            emptyList()
+        }
         ordered = candidates
-        updateModeButtons()
-        renderList()
+        if (::blacklistButton.isInitialized && ::whitelistButton.isInitialized) {
+            updateModeButtons()
+        }
+        if (::list.isInitialized) renderList()
+    }
+
+    private fun showOpenError(error: Exception) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(palette.background)
+        }
+        root.addView(text("РАЗДЕЛ СЕРВЕРОВ", 22f, palette.text, true))
+        root.addView(text(
+            "Не получилось открыть список серверов. Это не отключает VPN.",
+            13f, palette.muted
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        root.addView(text(
+            error.javaClass.simpleName + ": " + (error.message ?: "неизвестная ошибка"),
+            10f, palette.warning
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(15))
+        })
+        val retry = button("ПОВТОРИТЬ")
+        root.addView(retry, LinearLayout.LayoutParams(-1, dp(46)))
+        retry.setOnClickListener { recreate() }
+        root.addView(
+            NovaBottomNavigation.create(this, NovaTab.SERVERS),
+            LinearLayout.LayoutParams(-1, dp(78))
+        )
+        setContentView(root)
     }
 
     private fun updateModeButtons() {

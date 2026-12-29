@@ -51,7 +51,7 @@ object NovaBottomNavigation {
                 activity,
                 iconKind,
                 if (selected) palette.text else palette.muted
-            ).apply { active = selected }
+            ).apply { setActiveState(selected) }
             item.addView(icon, LinearLayout.LayoutParams(dp(activity, 30), dp(activity, 30)))
             val label = TextView(activity).apply {
                 text = title

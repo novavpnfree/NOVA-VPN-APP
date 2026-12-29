@@ -22,11 +22,12 @@ class NovaIconView(
         color = tint
     }
     private var iconTint: Int = tint
-    var active: Boolean = false
-        set(value) {
-            field = value
-            invalidate()
-        }
+    private var activeStyle: Boolean = false
+
+    fun setActiveState(value: Boolean) {
+        activeStyle = value
+        invalidate()
+    }
 
     fun setTint(color: Int) {
         iconTint = color
@@ -43,7 +44,7 @@ class NovaIconView(
         canvas.translate((width - side) / 2f, (height - side) / 2f)
         canvas.scale(scale, scale)
         paint.color = iconTint
-        paint.strokeWidth = if (active) 2.15f else 1.9f
+        paint.strokeWidth = if (activeStyle) 2.15f else 1.9f
         paint.style = Paint.Style.STROKE
         when (kind) {
             NovaIconKind.HOME -> drawHome(canvas)

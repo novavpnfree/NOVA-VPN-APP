@@ -48,7 +48,6 @@ class NovaRouteMapView(context: Context) : View(context) {
         color = 0xB5DDE2F0.toInt()
         textSize = dp(8.5f)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
-        letterSpacingCompat = 0f
     }
     private var connected = false
     private var connecting = false
