@@ -154,7 +154,7 @@ class MainActivity : Activity() {
             }
         }
         header.addView(settingsGear, LinearLayout.LayoutParams(dp(46), dp(46)))
-        root.addView(header, marginParams(bottom = dp(10)))
+        root.addView(header, marginParams(bottom = 10))
 
         root.addView(label("РЕЖИМ РАБОТЫ", 9f, MUTED, true).apply {
             letterSpacing = 0.10f
@@ -175,7 +175,7 @@ class MainActivity : Activity() {
             whitelistModeCard,
             LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginStart = dp(6) }
         )
-        root.addView(modeRow, marginParams(bottom = dp(9)))
+        root.addView(modeRow, marginParams(bottom = 9))
         updateModeSelection()
 
         val statusCard = card(PANEL).apply {
@@ -204,7 +204,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         statusCard.addView(diagnosticText)
-        root.addView(statusCard, marginParams(bottom = dp(4)))
+        root.addView(statusCard, marginParams(bottom = 4))
 
         root.addView(View(this), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.45f
@@ -242,7 +242,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         stats.addView(lastRefreshText)
-        root.addView(stats, marginParams(bottom = dp(8)))
+        root.addView(stats, marginParams(bottom = 8))
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -258,7 +258,7 @@ class MainActivity : Activity() {
             diagnosticButton,
             LinearLayout.LayoutParams(0, dp(45), 1f).apply { marginStart = dp(5) }
         )
-        root.addView(actionRow, marginParams(bottom = dp(5)))
+        root.addView(actionRow, marginParams(bottom = 5))
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
         diagnosticButton.setOnClickListener { runDiagnostics() }
 
