@@ -49,6 +49,8 @@ class AutoVlessVpnService :
 
     companion object {
         private const val TAG = "NOVA VPN"
+        private const val MAX_FAILOVER_CANDIDATES = 1_200
+        private const val MAX_FAILOVER_PROBES = 360
         private const val EXTRA_CONFIG = "config"
         private const val EXTRA_CONNECTION_ID = "connection_id"
 
@@ -275,14 +277,50 @@ class AutoVlessVpnService :
             }
 
             else -> {
-                Log.w(
-                    TAG,
-                    "Unknown service action: ${intent?.action}"
-                )
+                if (intent == null) {
+                    DiagnosticLogStore.append(this, "Android перезапустил VPN-службу; восстанавливаю последний узел")
+                    executor.execute {
+                        restoreLastSuccessfulConnection(startId)
+                    }
+                } else {
+                    Log.w(TAG, "Unknown service action: ${intent.action}")
+                }
             }
         }
 
-        return START_NOT_STICKY
+        return if (intent?.action == ACTION_STOP) START_NOT_STICKY else START_STICKY
+    }
+
+    private fun restoreLastSuccessfulConnection(startId: Int) {
+        if (commandServer != null || isStarting) return
+        val candidates = ConnectionStore.loadSubscriptionCandidates(this)
+        val lastId = ConnectionStore.lastSuccessfulId(this)
+        val remembered = candidates.firstOrNull { it.id == lastId }
+        val ordered = listOfNotNull(remembered) + candidates.filterNot { it.id == remembered?.id }
+
+        for (candidate in ordered) {
+            try {
+                val profile = ConnectionProfileParser.parse(candidate.link)
+                val rawConfig = ConnectionConfigBuilder.build(
+                    profile,
+                    RoutingSettingsStore.load(this)
+                )
+                val config = NetworkConfigTransformer.apply(
+                    rawConfig,
+                    NetworkSettingsStore.load(this)
+                )
+                if (LibboxValidator.validate(config).isFailure) continue
+                DiagnosticLogStore.append(this, "Восстановление постоянного VPN: ${candidate.name}")
+                startVpn(config, candidate.id, startId)
+                return
+            } catch (error: Exception) {
+                Log.w(TAG, "Saved VPN node could not be restored: ${candidate.name}", error)
+            }
+        }
+
+        DiagnosticLogStore.append(this, "Не удалось восстановить VPN: нет сохранённого рабочего узла")
+        VpnStatus.set(VpnConnectionState.ERROR)
+        stopVpn(startId)
     }
 
     private fun startVpn(
@@ -1571,7 +1609,10 @@ class AutoVlessVpnService :
                         healthFailures = 0
                     } else {
                         healthFailures++
-                        if (healthFailures >= 2) switchToNextSubscriptionNode()
+                        if (healthFailures >= 3) {
+                            healthFailures = 0
+                            switchToNextSubscriptionNode()
+                        }
                     }
                 }
                 healthHandler.postDelayed(this, 60_000L)
@@ -1592,11 +1633,37 @@ class AutoVlessVpnService :
 
     private fun switchToNextSubscriptionNode() {
         val activeId = VpnStatus.activeConnectionId.value
-        val candidates = ConnectionStore.loadSubscriptionCandidates(this)
+        val allCandidates = ConnectionStore.loadSubscriptionCandidates(this)
             .filterNot { it.id == activeId }
-        val ranked = SubscriptionManager.rankCandidates(candidates.take(250), ::protect)
+        val candidates = spreadFailoverCandidates(allCandidates, MAX_FAILOVER_CANDIDATES)
+        if (candidates.isEmpty()) {
+            VpnStatus.set(VpnConnectionState.ERROR)
+            DiagnosticLogStore.append(this, "Автопереключение: в выбранном режиме нет запасных узлов")
+            return
+        }
+
         VpnStatus.set(VpnConnectionState.VERIFYING)
-        for (candidate in ranked) {
+        updateForegroundNotification("Мягкий подбор запасного сервера…")
+
+        // TCP reachability is only a sorting hint. Every unprobed, UDP-only or
+        // non-responding candidate remains in the real tunnel-test queue.
+        val pingResults = SubscriptionManager.pingCandidates(
+            candidates.take(MAX_FAILOVER_PROBES),
+            ::protect,
+            maxConcurrent = 8,
+            timeoutMs = 5_000L,
+            connectTimeoutMs = 1_800
+        )
+        val ranked = pingResults.map { it.connection }
+        val rankedIds = ranked.mapTo(HashSet()) { it.id }
+        val ordered = ranked + candidates.filterNot { it.id in rankedIds }
+
+        DiagnosticLogStore.append(
+            this,
+            "Автопереключение: мягкая сортировка ${pingResults.size} узлов; всего в очереди ${ordered.size}"
+        )
+
+        for (candidate in ordered) {
             try {
                 val profile = ConnectionProfileParser.parse(candidate.link)
                 val rawConfig = ConnectionConfigBuilder.build(
@@ -1624,7 +1691,24 @@ class AutoVlessVpnService :
             }
         }
         VpnStatus.set(VpnConnectionState.ERROR)
-        DiagnosticLogStore.append(this, "Автопереключение: рабочих узлов не найдено")
+        DiagnosticLogStore.append(this, "Автопереключение: все сохранённые узлы проверены, рабочий не найден")
+    }
+
+    private fun spreadFailoverCandidates(
+        candidates: List<SavedConnection>,
+        limit: Int
+    ): List<SavedConnection> {
+        if (candidates.size <= limit) return candidates
+        val result = ArrayList<SavedConnection>(limit)
+        val known = HashSet<String>(limit)
+        for (index in 0 until limit) {
+            val position = (((index + 0.5) * candidates.size) / limit)
+                .toInt()
+                .coerceIn(0, candidates.lastIndex)
+            val candidate = candidates[position]
+            if (known.add(candidate.id)) result += candidate
+        }
+        return result
     }
 
 }

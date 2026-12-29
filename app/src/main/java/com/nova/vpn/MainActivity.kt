@@ -1,18 +1,24 @@
 package com.nova.vpn
 
+import android.animation.ArgbEvaluator
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.AlertDialog
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -33,6 +39,9 @@ class MainActivity : Activity() {
     private val diagnosticExecutor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
     private var connectionPulse: AnimatorSet? = null
+    private var idlePulse: AnimatorSet? = null
+    private var ambientAnimator: ValueAnimator? = null
+    private lateinit var backgroundGradient: GradientDrawable
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var stateText: TextView
     private lateinit var detailText: TextView
@@ -52,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var blacklistModeStatus: TextView
     private lateinit var whitelistModeStatus: TextView
     private lateinit var diagnosticText: TextView
+    private lateinit var killSwitchStatusText: TextView
     private lateinit var diagnosticButton: Button
     @Volatile private var diagnosticRunning = false
     @Volatile private var refreshingSubscriptions = false
@@ -67,8 +77,8 @@ class MainActivity : Activity() {
         private const val ICE = 0xFF9BC9F5.toInt()
         private const val WHITE = 0xFFF3F7FF.toInt()
         private const val MUTED = 0xFF9EACC2.toInt()
-        private const val MAX_AUTOPICK_CANDIDATES = 300
-        private const val MAX_RANK_CANDIDATES = MAX_AUTOPICK_CANDIDATES
+        private const val MAX_AUTOPICK_CANDIDATES = 1_200
+        private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
     }
 
@@ -91,11 +101,12 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        backgroundGradient = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF080D19.toInt(), 0xFF15112D.toInt(), 0xFF091628.toInt())
+        )
         val scroll = ScrollView(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF080D19.toInt(), 0xFF15112D.toInt(), 0xFF091628.toInt())
-            )
+            background = backgroundGradient
             isFillViewport = true
         }
         val root = LinearLayout(this).apply {
@@ -244,6 +255,26 @@ class MainActivity : Activity() {
         diagnostics.addView(diagnosticButton)
         diagnosticButton.setOnClickListener { runDiagnostics() }
 
+        val protection = card(PANEL)
+        root.addView(protection, marginParams(bottom = 14))
+        protection.addView(label("ЗАЩИТА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
+            letterSpacing = 0.10f
+        })
+        protection.addView(label("KILL SWITCH · ANDROID", 16f, WHITE, true).apply {
+            setPadding(0, dp(7), 0, dp(3))
+        })
+        killSwitchStatusText = label(KillSwitchManager.read(this).summary(), 12f, ICE, true).apply {
+            setPadding(0, 0, 0, dp(8))
+        }
+        protection.addView(killSwitchStatusText)
+        protection.addView(label(
+            "Блокирует интернет вне VPN, если защита включена в системных настройках.",
+            11f, MUTED
+        ).apply { setPadding(0, 0, 0, dp(11)) })
+        val killSwitchButton = button("НАСТРОИТЬ KILL SWITCH")
+        protection.addView(killSwitchButton)
+        killSwitchButton.setOnClickListener { showKillSwitchSetup() }
+
         root.addView(label(
             "Сервер выбирается автоматически. При сбое выполняется переход к следующему.",
             11f, MUTED
@@ -261,8 +292,15 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun sourceSummary(mode: SubscriptionMode): String =
-        "${SubscriptionManager.sourcesFor(mode).size} источника · режим ${mode.shortTitle} · автообновление каждый час"
+    private fun sourceSummary(mode: SubscriptionMode): String {
+        val count = SubscriptionManager.sourcesFor(mode).size
+        val noun = when {
+            count % 10 == 1 && count % 100 != 11 -> "источник"
+            count % 10 in 2..4 && count % 100 !in 12..14 -> "источника"
+            else -> "источников"
+        }
+        return "$count $noun · режим ${mode.shortTitle} · автообновление каждый час"
+    }
 
     private fun lastRefreshSummary(
         mode: SubscriptionMode = SubscriptionManager.loadMode(this)
@@ -306,6 +344,7 @@ class MainActivity : Activity() {
             elevation = dp(5).toFloat()
             isClickable = true
             isFocusable = true
+            foreground = RippleDrawable(ColorStateList.valueOf(0x447DB9FF), null, null)
             addView(title)
             addView(subtitle)
             addView(status)
@@ -506,8 +545,9 @@ class MainActivity : Activity() {
                 // for ordering; UDP-only Hysteria2/TUIC nodes remain available as fallbacks.
                 val pingResults = SubscriptionManager.pingCandidates(
                     candidatePool.take(MAX_RANK_CANDIDATES),
-                    maxConcurrent = 32,
-                    timeoutMs = 2_600L
+                    maxConcurrent = 10,
+                    timeoutMs = 4_500L,
+                    connectTimeoutMs = 1_500
                 )
                 val latencyById = pingResults.associate { it.connection.id to it.latencyMs }
                 val lastSuccessfulId = ConnectionStore.lastSuccessfulId(this)
@@ -536,8 +576,8 @@ class MainActivity : Activity() {
                     fallback.filterNot { it.id == rememberedFallback?.id }
 
                 publish(
-                    "Параллельный пинг: ${pingResults.size} ответивших узлов. " +
-                        "Проверяю самый быстрый сервер первым."
+                    "Мягкая проверка: ${pingResults.size} ответивших узлов из ${candidatePool.size}. " +
+                        "Пинг только задаёт порядок — остальные серверы тоже будут проверены."
                 )
                 if (ordered.isEmpty()) {
                     publish("Нет доступных серверов")
@@ -769,25 +809,28 @@ class MainActivity : Activity() {
         val active = selectingAutomatically ||
             VpnStatus.state.value == VpnConnectionState.CONNECTING ||
             VpnStatus.state.value == VpnConnectionState.VERIFYING
+        val connected = VpnStatus.state.value == VpnConnectionState.CONNECTED
 
         if (active) {
+            idlePulse?.cancel()
+            idlePulse = null
             if (connectionPulse?.isStarted == true) return
             connectionPulse?.cancel()
             val interpolator = AccelerateDecelerateInterpolator()
-            val scaleX = ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.045f).apply {
-                duration = 850L
+            val scaleX = ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.05f).apply {
+                duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val scaleY = ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.045f).apply {
-                duration = 850L
+            val scaleY = ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.05f).apply {
+                duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val labelAlpha = ObjectAnimator.ofFloat(connectButtonLabel, View.ALPHA, 0.78f, 1f).apply {
-                duration = 850L
+            val labelAlpha = ObjectAnimator.ofFloat(connectButtonLabel, View.ALPHA, 0.72f, 1f).apply {
+                duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
@@ -799,22 +842,78 @@ class MainActivity : Activity() {
         } else {
             connectionPulse?.cancel()
             connectionPulse = null
-            connectButton.animate().cancel()
-            connectButtonLabel.animate().cancel()
-            connectButton.scaleX = 1f
-            connectButton.scaleY = 1f
             connectButtonLabel.alpha = 1f
+            if (connected) {
+                idlePulse?.cancel()
+                idlePulse = null
+                connectButton.scaleX = 1f
+                connectButton.scaleY = 1f
+            } else if (idlePulse?.isStarted != true) {
+                idlePulse?.cancel()
+                val interpolator = AccelerateDecelerateInterpolator()
+                idlePulse = AnimatorSet().apply {
+                    playTogether(
+                        ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 1.025f).apply {
+                            duration = 1_650L
+                            repeatCount = ObjectAnimator.INFINITE
+                            repeatMode = ObjectAnimator.REVERSE
+                            this.interpolator = interpolator
+                        },
+                        ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 1.025f).apply {
+                            duration = 1_650L
+                            repeatCount = ObjectAnimator.INFINITE
+                            repeatMode = ObjectAnimator.REVERSE
+                            this.interpolator = interpolator
+                        },
+                        ObjectAnimator.ofFloat(connectButtonLabel, View.ALPHA, 0.88f, 1f).apply {
+                            duration = 1_650L
+                            repeatCount = ObjectAnimator.INFINITE
+                            repeatMode = ObjectAnimator.REVERSE
+                            this.interpolator = interpolator
+                        }
+                    )
+                    start()
+                }
+            }
         }
     }
 
     private fun stopConnectionAnimation() {
         connectionPulse?.cancel()
         connectionPulse = null
+        idlePulse?.cancel()
+        idlePulse = null
         if (::connectButton.isInitialized) {
             connectButton.scaleX = 1f
             connectButton.scaleY = 1f
         }
         if (::connectButtonLabel.isInitialized) connectButtonLabel.alpha = 1f
+    }
+
+    private fun startAmbientAnimations() {
+        if (!::backgroundGradient.isInitialized || ambientAnimator?.isStarted == true) return
+        ambientAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 7_500L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { animator ->
+                val fraction = animator.animatedValue as Float
+                val evaluator = ArgbEvaluator()
+                val top = evaluator.evaluate(fraction, 0xFF080D19.toInt(), 0xFF1B1240.toInt()) as Int
+                val middle = evaluator.evaluate(fraction, 0xFF15112D.toInt(), 0xFF102C46.toInt()) as Int
+                val bottom = evaluator.evaluate(fraction, 0xFF091628.toInt(), 0xFF241532.toInt()) as Int
+                backgroundGradient.setColors(intArrayOf(top, middle, bottom))
+            }
+            start()
+        }
+        updateConnectionAnimation()
+    }
+
+    private fun stopAmbientAnimations() {
+        ambientAnimator?.cancel()
+        ambientAnimator = null
+        stopConnectionAnimation()
     }
 
     private fun setButtonsEnabled(enabled: Boolean) {
@@ -892,6 +991,36 @@ class MainActivity : Activity() {
         })
         updateConnectionAnimation()
         if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
+    }
+
+    private fun updateKillSwitchStatus() {
+        if (!::killSwitchStatusText.isInitialized) return
+        val status = KillSwitchManager.read(this)
+        killSwitchStatusText.text = status.summary()
+        killSwitchStatusText.setTextColor(
+            if (status.isFullyEnabled) 0xFF8BE5B2.toInt() else 0xFFFFD38C.toInt()
+        )
+    }
+
+    private fun showKillSwitchSetup() {
+        AlertDialog.Builder(this)
+            .setTitle("Kill Switch · защита от утечек")
+            .setMessage(
+                "Android управляет Kill Switch самостоятельно. В системных настройках выбери NOVA VPN и включи два пункта:\n\n" +
+                    "1. «Постоянная VPN» / Always-on VPN.\n" +
+                    "2. «Блокировать соединения без VPN» / Block connections without VPN.\n\n" +
+                    "Внимание: при включённой блокировке интернет не будет работать, пока VPN не подключится. " +
+                    "Перед включением убедись, что у NOVA VPN есть рабочие серверы."
+            )
+            .setPositiveButton("ОТКРЫТЬ НАСТРОЙКИ") { _, _ ->
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                }.onFailure {
+                    runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                }
+            }
+            .setNegativeButton("ПОЗЖЕ", null)
+            .show()
     }
 
     private fun updateNodeCount() {
@@ -989,6 +1118,7 @@ class MainActivity : Activity() {
             isAllCaps = false
             minHeight = dp(52)
             stateListAnimator = null
+            foreground = RippleDrawable(ColorStateList.valueOf(0x447DB9FF), null, null)
         }
 
     private fun marginParams(bottom: Int = 0) =
@@ -1000,18 +1130,20 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onStop() {
-        stopConnectionAnimation()
+        stopAmbientAnimations()
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        startAmbientAnimations()
+        updateKillSwitchStatus()
         if (::connectButton.isInitialized) updateConnectionAnimation()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(statusTicker)
-        stopConnectionAnimation()
+        stopAmbientAnimations()
         executor.shutdownNow()
         diagnosticExecutor.shutdownNow()
         subscriptionExecutor.shutdownNow()

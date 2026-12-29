@@ -3,6 +3,7 @@ package com.nova.vpn
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -65,6 +66,21 @@ object SubscriptionManager {
             "ЧС · Bunker Premium",
             "https://hub.mos.ru/akelladejavu/bunker-premium/-/raw/main/pass_b64.txt",
             SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · NOVA · Real",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · NOVA · Happ",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/happ.txt",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · NOVA · AUTO JSON",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20AUTO%F0%9F%8E%84",
+            SubscriptionMode.BLACKLIST
         )
     )
 
@@ -87,6 +103,16 @@ object SubscriptionManager {
         SubscriptionSource(
             "БС · Pozor",
             "https://pozor.bond/sub/h4hzbsee53be",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · NOVA · BS",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · NOVA · BS AUTO JSON",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20BS%20AUTO%F0%9F%8E%84",
             SubscriptionMode.WHITELIST
         )
     )
@@ -226,6 +252,9 @@ object SubscriptionManager {
         val direct = extractLinks(raw)
         if (direct.isNotEmpty()) return direct
 
+        val jsonProfiles = extractV2RayVlessProfiles(raw)
+        if (jsonProfiles.isNotEmpty()) return jsonProfiles
+
         val compact = raw.filterNot { it.isWhitespace() }
         val decoded = runCatching {
             val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
@@ -235,8 +264,132 @@ object SubscriptionManager {
             String(Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
         }.getOrNull().orEmpty()
 
-        return extractLinks(decoded)
+        val decodedLinks = extractLinks(decoded)
+        if (decodedLinks.isNotEmpty()) return decodedLinks
+        return extractV2RayVlessProfiles(decoded)
     }
+
+    /**
+     * The NOVA AUTO feeds are V2Ray JSON profiles rather than URI subscriptions.
+     * Convert supported VLESS outbounds to the URI format already used by the importer.
+     */
+    private fun extractV2RayVlessProfiles(raw: String): List<String> = runCatching {
+        val root = JSONObject(raw)
+        val outbounds = root.optJSONArray("outbounds") ?: return@runCatching emptyList()
+        val links = LinkedHashSet<String>()
+
+        for (outboundIndex in 0 until outbounds.length()) {
+            val outbound = outbounds.optJSONObject(outboundIndex) ?: continue
+            if (!outbound.optString("protocol").equals("vless", ignoreCase = true)) continue
+
+            val settings = outbound.optJSONObject("settings") ?: continue
+            val vnext = settings.optJSONArray("vnext") ?: continue
+            val stream = outbound.optJSONObject("streamSettings") ?: JSONObject()
+            val transport = stream.optString("network", "tcp").lowercase()
+            if (transport !in setOf("tcp", "ws", "grpc", "httpupgrade", "http")) continue
+
+            val security = stream.optString("security", "none").lowercase()
+            if (security !in setOf("none", "tls", "reality")) continue
+
+            for (serverIndex in 0 until vnext.length()) {
+                val server = vnext.optJSONObject(serverIndex) ?: continue
+                val address = server.optString("address").trim()
+                val port = server.optInt("port", 0)
+                if (address.isBlank() || port !in 1..65535) continue
+
+                val users = server.optJSONArray("users") ?: continue
+                for (userIndex in 0 until users.length()) {
+                    val user = users.optJSONObject(userIndex) ?: continue
+                    val uuid = user.optString("id").trim()
+                    if (uuid.isBlank()) continue
+
+                    val params = LinkedHashMap<String, String>()
+                    params["encryption"] = user.optString("encryption")
+                        .takeIf { it.isNotBlank() && it != "null" } ?: "none"
+                    user.optString("flow").takeIf { it.isNotBlank() && it != "null" }
+                        ?.let { params["flow"] = it }
+
+                    if (security != "none") params["security"] = security
+                    when (security) {
+                        "tls" -> {
+                            val tls = stream.optJSONObject("tlsSettings") ?: JSONObject()
+                            tls.optString("serverName").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["sni"] = it }
+                            tls.optString("fingerprint").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["fp"] = it }
+                            tls.optJSONArray("alpn")?.let { alpn ->
+                                val values = (0 until alpn.length()).mapNotNull { index ->
+                                    alpn.optString(index).takeIf { it.isNotBlank() && it != "null" }
+                                }
+                                if (values.isNotEmpty()) params["alpn"] = values.joinToString(",")
+                            }
+                        }
+                        "reality" -> {
+                            val reality = stream.optJSONObject("realitySettings") ?: JSONObject()
+                            reality.optString("serverName").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["sni"] = it }
+                            reality.optString("fingerprint").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["fp"] = it }
+                            reality.optString("publicKey").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["pbk"] = it }
+                            reality.optString("shortId").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["sid"] = it }
+                            reality.optString("spiderX").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["spx"] = it }
+                        }
+                    }
+
+                    if (transport != "tcp") params["type"] = transport
+                    when (transport) {
+                        "ws" -> {
+                            val ws = stream.optJSONObject("wsSettings") ?: JSONObject()
+                            ws.optString("path").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["path"] = it }
+                            ws.optJSONObject("headers")?.optString("Host")
+                                ?.takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["host"] = it }
+                        }
+                        "grpc" -> {
+                            val grpc = stream.optJSONObject("grpcSettings") ?: JSONObject()
+                            grpc.optString("serviceName").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["serviceName"] = it }
+                        }
+                        "httpupgrade" -> {
+                            val httpUpgrade = stream.optJSONObject("httpupgradeSettings") ?: JSONObject()
+                            httpUpgrade.optString("path").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["path"] = it }
+                            httpUpgrade.optString("host").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["host"] = it }
+                        }
+                        "http" -> {
+                            val http = stream.optJSONObject("httpSettings") ?: JSONObject()
+                            http.optString("path").takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["path"] = it }
+                            http.optJSONArray("host")?.optString(0)
+                                ?.takeIf { it.isNotBlank() && it != "null" }
+                                ?.let { params["host"] = it }
+                        }
+                    }
+
+                    val safeAddress = if (address.contains(':') && !address.startsWith("[")) {
+                        "[$address]"
+                    } else {
+                        address
+                    }
+                    val query = params.entries.joinToString("&") { (key, value) ->
+                        "$key=${encodeUriValue(value)}"
+                    }
+                    val tag = outbound.optString("tag").takeIf { it.isNotBlank() && it != "null" }
+                        ?: "NOVA AUTO · $address"
+                    links += "vless://$uuid@$safeAddress:$port?$query#${encodeUriValue(tag)}"
+                }
+            }
+        }
+        links.take(5000)
+    }.getOrDefault(emptyList())
+
+    private fun encodeUriValue(value: String): String =
+        java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
     private fun extractLinks(text: String): List<String> {
         val allowed = listOf("vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://")
@@ -276,8 +429,9 @@ object SubscriptionManager {
     fun pingCandidates(
         candidates: List<SavedConnection>,
         protectSocket: ((Socket) -> Boolean)? = null,
-        maxConcurrent: Int = 32,
-        timeoutMs: Long = 2_600L
+        maxConcurrent: Int = 12,
+        timeoutMs: Long = 4_500L,
+        connectTimeoutMs: Int = 1_500
     ): List<CandidatePingResult> {
         if (candidates.isEmpty()) return emptyList()
 
@@ -303,7 +457,7 @@ object SubscriptionManager {
                         socket = Socket()
                         if (protectSocket != null && !protectSocket(socket)) return@Callable null
                         val startedAt = System.nanoTime()
-                        socket.connect(InetSocketAddress(profile.host, profile.port), 900)
+                        socket.connect(InetSocketAddress(profile.host, profile.port), connectTimeoutMs.coerceAtLeast(300))
                         CandidatePingResult(
                             connection = candidate,
                             latencyMs = TimeUnit.NANOSECONDS.toMillis(
