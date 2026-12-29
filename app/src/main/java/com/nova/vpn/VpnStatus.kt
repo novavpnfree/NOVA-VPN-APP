@@ -9,7 +9,8 @@ enum class VpnConnectionState {
     CONNECTING,
     VERIFYING,
     CONNECTED,
-    ERROR
+    ERROR,
+    KILL_SWITCH_ACTIVE
 }
 
 object VpnStatus {

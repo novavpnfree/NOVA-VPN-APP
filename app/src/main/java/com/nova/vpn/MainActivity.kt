@@ -14,11 +14,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
+import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -28,6 +28,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Switch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var whitelistModeStatus: TextView
     private lateinit var diagnosticText: TextView
     private lateinit var killSwitchStatusText: TextView
+    private lateinit var killSwitchToggle: Switch
+    private lateinit var happLinkCard: LinearLayout
     private lateinit var diagnosticButton: Button
     @Volatile private var diagnosticRunning = false
     @Volatile private var refreshingSubscriptions = false
@@ -71,12 +74,13 @@ class MainActivity : Activity() {
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val BG = 0xFF080D19.toInt()
-        private const val PANEL = 0xFF111C2F.toInt()
-        private const val PANEL_LIGHT = 0xFF182741.toInt()
-        private const val ICE = 0xFF9BC9F5.toInt()
-        private const val WHITE = 0xFFF3F7FF.toInt()
-        private const val MUTED = 0xFF9EACC2.toInt()
+        private const val BG = 0xFF07150F.toInt()
+        private const val PANEL = 0xFF102219.toInt()
+        private const val PANEL_LIGHT = 0xFF183025.toInt()
+        private const val ICE = 0xFFB6ED76.toInt()
+        private const val WHITE = 0xFFEAF3E9.toInt()
+        private const val MUTED = 0xFF91A79A.toInt()
+        private const val HAPP_CHS_LINK = "happ://crypt5/fzvdrZMp9JgoiO9hAOQqC4PH10uKJC8MEQHAzceiVEid4gcSpXJf5GDUj+XBtCR1ulwbE0B8jmSlv9j2kla3fmkZgnTyN8uhIzsKV5F+utNHcLewF01iTTyCWyYHs8TwLgw47M23rqQ=dHHg8QJhwimT2FEgv3/tMe5Lq8iR81TuPWfA0kC5d+eT/z+Pvo9picKjf/CCuaJAY78ig74wJ1kWHdtLt5+7BU85deR1lug+DE18U4uvNYex7WnLGMwylAIBcljxRGRSFtuZfnQnh0Yp0hzRuvj2zJ6JcjjFQ8OEj1uYS6KNU4xrvLDNV71JSQTwUJQQisIqcD8Y1K6lrcTlNCadA3k78WyBP2lz7Pfb2TWnUNVp2/y7JBqVVqz2EgurDcucsxyFiOFQ25tqmwlkYZz6tQjxbyUPFRzBQcBlgWhCZ6s6Lfc/LJCovOOPLthiYLHVUlDWSWmG+MpgsImWHQmCjGLOTBkkBXa1UMR44UbbNHC1RvG6qx5LFqn2/6+renF9RCJVsUAyBs1nyKYzCNaNXbDr5MfszqpOz92TN9UlO+wWn5o6ev0LcptdHJ+y2Yvs9ryJsMXR9c93ZG+Rya4uh1wOiI91Xv2fsS0wlOzw2SpfcdNgdsTo/00CPa5IJtx8owCsX+faoSDPhx36LujFWUXPw6YF5HiD/pFu22XL8cvdJT0ymWV3GUoXoY7Mwh6IdLs6pjqVNFLsragYMfyA5zci0DcherCFJw9MWUjvfQQc7vdIopRIXm/dq1CxeQoUUfg4VrZkUMlqCj09mORGfLtq/r8h+Llxl583fwyvT49ofoo=ff"
         private const val MAX_AUTOPICK_CANDIDATES = 1_200
         private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
@@ -103,7 +107,7 @@ class MainActivity : Activity() {
     private fun buildUi() {
         backgroundGradient = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF080D19.toInt(), 0xFF15112D.toInt(), 0xFF091628.toInt())
+            intArrayOf(0xFF06140E.toInt(), 0xFF0D2118.toInt(), 0xFF071710.toInt())
         )
         val scroll = ScrollView(this).apply {
             background = backgroundGradient
@@ -145,7 +149,7 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(PANEL)
-                setStroke(dp(1), 0xFF476487.toInt())
+                setStroke(dp(1), 0xFF5D8B4B.toInt())
             }
             setOnClickListener {
                 animate().rotationBy(90f).setDuration(240L).start()
@@ -257,23 +261,56 @@ class MainActivity : Activity() {
 
         val protection = card(PANEL)
         root.addView(protection, marginParams(bottom = 14))
-        protection.addView(label("ЗАЩИТА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
+        val protectionHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val protectionLabels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        protectionLabels.addView(label("ЗАЩИТА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
             letterSpacing = 0.10f
         })
-        protection.addView(label("KILL SWITCH · ANDROID", 16f, WHITE, true).apply {
-            setPadding(0, dp(7), 0, dp(3))
+        protectionLabels.addView(label("NOVA KILL SWITCH", 16f, WHITE, true).apply {
+            setPadding(0, dp(6), 0, 0)
         })
-        killSwitchStatusText = label(KillSwitchManager.read(this).summary(), 12f, ICE, true).apply {
-            setPadding(0, 0, 0, dp(8))
+        protectionHeader.addView(
+            protectionLabels,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        killSwitchToggle = Switch(this).apply {
+            isChecked = KillSwitchManager.isEnabled(this@MainActivity)
+            thumbTintList = ColorStateList.valueOf(0xFFE8F6D9.toInt())
+            trackTintList = ColorStateList.valueOf(0xFF5D8B4B.toInt())
+            setOnCheckedChangeListener { _, enabled -> onKillSwitchChanged(enabled) }
+        }
+        protectionHeader.addView(killSwitchToggle)
+        protection.addView(protectionHeader)
+
+        killSwitchStatusText = label("", 12f, ICE, true).apply {
+            setPadding(0, dp(11), 0, dp(7))
         }
         protection.addView(killSwitchStatusText)
         protection.addView(label(
-            "Блокирует интернет вне VPN, если защита включена в системных настройках.",
+            "При потере всех серверов NOVA оставляет VPN-туннель активным и блокирует трафик до восстановления подключения.",
             11f, MUTED
-        ).apply { setPadding(0, 0, 0, dp(11)) })
-        val killSwitchButton = button("НАСТРОИТЬ KILL SWITCH")
-        protection.addView(killSwitchButton)
-        killSwitchButton.setOnClickListener { showKillSwitchSetup() }
+        ).apply { setPadding(0, 0, 0, dp(5)) })
+        protection.addView(label(
+            "Защита работает, пока Android держит VPN-службу запущенной. Принудительная остановка приложения и перезагрузка могут снять внутренний туннель.",
+            10f, MUTED
+        ))
+        updateKillSwitchStatus()
+
+        happLinkCard = card(PANEL_LIGHT)
+        happLinkCard.addView(label("ЗАЩИЩЁННАЯ ПОДПИСКА · HAPP", 10f, ICE, true))
+        happLinkCard.addView(label(
+            "Ссылка crypt5 зашифрована для Happ и открывается там. NOVA не импортирует скрытые серверы из неё.",
+            11f, MUTED
+        ).apply { setPadding(0, dp(7), 0, dp(10)) })
+        val openHappButton = button("ОТКРЫТЬ В HAPP")
+        happLinkCard.addView(openHappButton)
+        openHappButton.setOnClickListener { openHappSubscription() }
+        root.addView(happLinkCard, marginParams(bottom = 14))
 
         root.addView(label(
             "Сервер выбирается автоматически. При сбое выполняется переход к следующему.",
@@ -344,7 +381,7 @@ class MainActivity : Activity() {
             elevation = dp(5).toFloat()
             isClickable = true
             isFocusable = true
-            foreground = RippleDrawable(ColorStateList.valueOf(0x447DB9FF), null, null)
+            foreground = RippleDrawable(ColorStateList.valueOf(0x447AE274), null, null)
             addView(title)
             addView(subtitle)
             addView(status)
@@ -356,16 +393,16 @@ class MainActivity : Activity() {
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             when {
-                !selected -> intArrayOf(0xB51B2940.toInt(), 0xA5121B31.toInt())
+                !selected -> intArrayOf(0xD512281D.toInt(), 0xC50D1E15.toInt())
                 mode == SubscriptionMode.BLACKLIST ->
-                    intArrayOf(0xF03D376F.toInt(), 0xE0202A50.toInt(), 0xE51A2942.toInt())
-                else -> intArrayOf(0xF02B6170.toInt(), 0xE01F3F5B.toInt(), 0xE51A2942.toInt())
+                    intArrayOf(0xF02B5036.toInt(), 0xE01A3B29.toInt(), 0xE5122C1D.toInt())
+                else -> intArrayOf(0xF02C5540.toInt(), 0xE01A392A.toInt(), 0xE5122C1D.toInt())
             }
         ).apply {
             cornerRadius = dp(21).toFloat()
             setStroke(
                 if (selected) dp(2) else dp(1),
-                if (selected) 0xCCCFEBFF.toInt() else 0x558CAFD6.toInt()
+                if (selected) 0xFFD2F9A5.toInt() else 0x557A9D7D.toInt()
             )
         }
 
@@ -399,6 +436,9 @@ class MainActivity : Activity() {
         whitelistModeStatus.text = if (!blacklistSelected) "● ВЫБРАНО" else "НАЖМИТЕ ДЛЯ ВЫБОРА"
         blacklistModeStatus.setTextColor(if (blacklistSelected) ICE else MUTED)
         whitelistModeStatus.setTextColor(if (!blacklistSelected) 0xFF9DE7E9.toInt() else MUTED)
+        if (::happLinkCard.isInitialized) {
+            happLinkCard.visibility = if (blacklistSelected) View.VISIBLE else View.GONE
+        }
         if (animate) {
             val activeCard = if (blacklistSelected) blacklistModeCard else whitelistModeCard
             activeCard.animate().cancel()
@@ -605,9 +645,12 @@ class MainActivity : Activity() {
                     if (cancelRequested) break
 
                     // Do not let a previous attempt's CONNECTED state leak into this one.
-                    if (VpnStatus.state.value != VpnConnectionState.DISCONNECTED ||
-                        VpnStatus.activeConnectionId.value != null
-                    ) {
+                    val alreadyBlocking = KillSwitchManager.isBlocking(this) &&
+                        VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
+                    if (!alreadyBlocking && (
+                        VpnStatus.state.value != VpnConnectionState.DISCONNECTED ||
+                            VpnStatus.activeConnectionId.value != null
+                    )) {
                         AutoVlessVpnService.stop(this)
                         if (!waitForVpnStopped(12_000L)) {
                             publish("Ожидаю остановки предыдущего подключения…")
@@ -693,7 +736,8 @@ class MainActivity : Activity() {
             when (VpnStatus.state.value) {
                 VpnConnectionState.VERIFYING,
                 VpnConnectionState.CONNECTED -> return true
-                VpnConnectionState.ERROR -> return false
+                VpnConnectionState.ERROR,
+                VpnConnectionState.KILL_SWITCH_ACTIVE -> return false
                 else -> Thread.sleep(150L)
             }
         }
@@ -703,12 +747,16 @@ class MainActivity : Activity() {
     private fun waitForVpnStopped(timeoutMs: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (System.nanoTime() < deadline) {
-            if (VpnStatus.state.value == VpnConnectionState.DISCONNECTED &&
+            val state = VpnStatus.state.value
+            if ((state == VpnConnectionState.DISCONNECTED ||
+                    state == VpnConnectionState.KILL_SWITCH_ACTIVE) &&
                 VpnStatus.activeConnectionId.value == null
             ) return true
             Thread.sleep(150L)
         }
-        return VpnStatus.state.value == VpnConnectionState.DISCONNECTED &&
+        val state = VpnStatus.state.value
+        return (state == VpnConnectionState.DISCONNECTED ||
+            state == VpnConnectionState.KILL_SWITCH_ACTIVE) &&
             VpnStatus.activeConnectionId.value == null
     }
 
@@ -900,9 +948,9 @@ class MainActivity : Activity() {
             addUpdateListener { animator ->
                 val fraction = animator.animatedValue as Float
                 val evaluator = ArgbEvaluator()
-                val top = evaluator.evaluate(fraction, 0xFF080D19.toInt(), 0xFF1B1240.toInt()) as Int
-                val middle = evaluator.evaluate(fraction, 0xFF15112D.toInt(), 0xFF102C46.toInt()) as Int
-                val bottom = evaluator.evaluate(fraction, 0xFF091628.toInt(), 0xFF241532.toInt()) as Int
+                val top = evaluator.evaluate(fraction, 0xFF07150F.toInt(), 0xFF1B1240.toInt()) as Int
+                val middle = evaluator.evaluate(fraction, 0xFF0D2118.toInt(), 0xFF23442E.toInt()) as Int
+                val bottom = evaluator.evaluate(fraction, 0xFF071710.toInt(), 0xFF1A3524.toInt()) as Int
                 backgroundGradient.setColors(intArrayOf(top, middle, bottom))
             }
             start()
@@ -976,6 +1024,10 @@ class MainActivity : Activity() {
                 animateText(stateText, "Ошибка соединения")
                 animateText(serverText, "Повторный выбор сервера")
             }
+            VpnConnectionState.KILL_SWITCH_ACTIVE -> {
+                animateText(stateText, "Защита активна")
+                animateText(serverText, "Трафик заблокирован · переподключись или выключи защиту")
+            }
             VpnConnectionState.DISCONNECTED -> {
                 animateText(stateText, "Отключено")
                 animateText(serverText, "Сервер: автоматически")
@@ -986,6 +1038,7 @@ class MainActivity : Activity() {
             VpnStatus.state.value == VpnConnectionState.CONNECTED -> "ОТКЛЮЧИТЬ\nVPN"
             VpnStatus.state.value == VpnConnectionState.CONNECTING ||
                 VpnStatus.state.value == VpnConnectionState.VERIFYING -> "ПОДКЛЮЧЕНИЕ…"
+            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE -> "ПОДКЛЮЧИТЬ\nСНОВА"
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
         })
@@ -995,32 +1048,84 @@ class MainActivity : Activity() {
 
     private fun updateKillSwitchStatus() {
         if (!::killSwitchStatusText.isInitialized) return
-        val status = KillSwitchManager.read(this)
-        killSwitchStatusText.text = status.summary()
+        if (::killSwitchToggle.isInitialized &&
+            killSwitchToggle.isChecked != KillSwitchManager.isEnabled(this)
+        ) {
+            killSwitchToggle.isChecked = KillSwitchManager.isEnabled(this)
+        }
+        val enabled = KillSwitchManager.isEnabled(this)
+        val blocking = KillSwitchManager.isBlocking(this) &&
+            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
+        val message = when {
+            blocking -> "АКТИВЕН · весь трафик заблокирован"
+            enabled && VpnStatus.state.value == VpnConnectionState.CONNECTED ->
+                "ВКЛЮЧЁН · защита вооружена"
+            enabled -> "ВКЛЮЧЁН · сработает при потере VPN"
+            else -> "ВЫКЛЮЧЕН · обычный режим"
+        }
+        killSwitchStatusText.text = message
         killSwitchStatusText.setTextColor(
-            if (status.isFullyEnabled) 0xFF8BE5B2.toInt() else 0xFFFFD38C.toInt()
+            if (blocking) 0xFFFFCF71.toInt() else if (enabled) 0xFFB6ED76.toInt() else MUTED
         )
     }
 
-    private fun showKillSwitchSetup() {
-        AlertDialog.Builder(this)
-            .setTitle("Kill Switch · защита от утечек")
-            .setMessage(
-                "Android управляет Kill Switch самостоятельно. В системных настройках выбери NOVA VPN и включи два пункта:\n\n" +
-                    "1. «Постоянная VPN» / Always-on VPN.\n" +
-                    "2. «Блокировать соединения без VPN» / Block connections without VPN.\n\n" +
-                    "Внимание: при включённой блокировке интернет не будет работать, пока VPN не подключится. " +
-                    "Перед включением убедись, что у NOVA VPN есть рабочие серверы."
-            )
-            .setPositiveButton("ОТКРЫТЬ НАСТРОЙКИ") { _, _ ->
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
-                }.onFailure {
-                    runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    private fun onKillSwitchChanged(enabled: Boolean) {
+        if (enabled) {
+            KillSwitchManager.setEnabled(this, true)
+            updateKillSwitchStatus()
+            android.widget.Toast.makeText(
+                this,
+                "NOVA Kill Switch включён. При потере туннеля трафик будет заблокирован.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        if (KillSwitchManager.isBlocking(this) ||
+            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
+        ) {
+            AlertDialog.Builder(this)
+                .setTitle("Выключить Kill Switch?")
+                .setMessage(
+                    "Сейчас NOVA удерживает VPN-туннель и блокирует трафик. " +
+                        "После выключения защиты интернет снова пойдёт напрямую."
+                )
+                .setPositiveButton("ВЫКЛЮЧИТЬ") { _, _ ->
+                    KillSwitchManager.setEnabled(this, false)
+                    AutoVlessVpnService.disableKillSwitch(this)
+                    updateKillSwitchStatus()
                 }
+                .setNegativeButton("ОСТАВИТЬ ВКЛЮЧЁННЫМ") { _, _ ->
+                    killSwitchToggle.isChecked = true
+                }
+                .setOnCancelListener {
+                    killSwitchToggle.isChecked = true
+                }
+                .show()
+        } else {
+            KillSwitchManager.setEnabled(this, false)
+            updateKillSwitchStatus()
+        }
+    }
+
+    private fun openHappSubscription() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(HAPP_CHS_LINK))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        if (intent.resolveActivity(packageManager) != null) {
+            runCatching { startActivity(intent) }.onFailure {
+                android.widget.Toast.makeText(
+                    this,
+                    "Не удалось открыть защищённую ссылку Happ.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
             }
-            .setNegativeButton("ПОЗЖЕ", null)
-            .show()
+        } else {
+            android.widget.Toast.makeText(
+                this,
+                "Для этой crypt5-ссылки требуется приложение Happ. NOVA не расшифровывает защищённую подписку.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun updateNodeCount() {
@@ -1053,7 +1158,7 @@ class MainActivity : Activity() {
         elevation = dp(4).toFloat()
         background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xE51D2B46.toInt(), 0xD0182038.toInt(), 0xD81A2942.toInt())
+            intArrayOf(0xE5183024.toInt(), 0xD60D2018.toInt(), 0xDB142B20.toInt())
         ).apply {
             cornerRadius = dp(23).toFloat()
             setStroke(dp(1), 0x55D5E9FF.toInt())
@@ -1066,18 +1171,18 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF15243A.toInt())
-                setStroke(dp(2), 0xFF9BC9F5.toInt())
+                setColor(0xFF10271B.toInt())
+                setStroke(dp(2), 0xFFB6ED76.toInt())
             }
             elevation = dp(10).toFloat()
         }
         val inner = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFB7D9FA.toInt(), 0xFF4B83BF.toInt(), 0xFF283A73.toInt())
+                intArrayOf(0xFFD7F99A.toInt(), 0xFF6CA84A.toInt(), 0xFF235A35.toInt())
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), 0xFFDDEEFF.toInt())
+                setStroke(dp(2), 0xFFE8FFD0.toInt())
             }
         }
         connectButtonLabel = TextView(this).apply {
@@ -1110,15 +1215,15 @@ class MainActivity : Activity() {
             setTextColor(WHITE)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xE52A3D5C.toInt(), 0xD0182945.toInt())
+                intArrayOf(0xE5264932.toInt(), 0xD0132D20.toInt())
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), 0x669BC9F5.toInt())
+                setStroke(dp(1), 0x668CCB82.toInt())
             }
             isAllCaps = false
             minHeight = dp(52)
             stateListAnimator = null
-            foreground = RippleDrawable(ColorStateList.valueOf(0x447DB9FF), null, null)
+            foreground = RippleDrawable(ColorStateList.valueOf(0x447AE274), null, null)
         }
 
     private fun marginParams(bottom: Int = 0) =

@@ -21,12 +21,12 @@ import android.widget.TextView
 import android.widget.Toast
 
 class NetworkSettingsActivity : Activity() {
-    private val bg = 0xFF080D19.toInt()
-    private val panel = 0xFF111C2F.toInt()
-    private val panelLight = 0xFF182741.toInt()
-    private val white = 0xFFF3F7FF.toInt()
-    private val muted = 0xFF9EACC2.toInt()
-    private val ice = 0xFF9BC9F5.toInt()
+    private val bg = 0xFF07150F.toInt()
+    private val panel = 0xFF102219.toInt()
+    private val panelLight = 0xFF183025.toInt()
+    private val white = 0xFFEAF3E9.toInt()
+    private val muted = 0xFF91A79A.toInt()
+    private val ice = 0xFFB6ED76.toInt()
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var ipv4Switch: Switch
@@ -309,7 +309,7 @@ class NetworkSettingsActivity : Activity() {
         background = GradientDrawable().apply {
             setColor(panel)
             cornerRadius = dp(19).toFloat()
-            setStroke(dp(1), 0xFF263A55.toInt())
+            setStroke(dp(1), 0xFF3A5E3E.toInt())
         }
     }
 

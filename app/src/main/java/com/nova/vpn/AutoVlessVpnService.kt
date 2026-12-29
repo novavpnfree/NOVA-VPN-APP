@@ -57,6 +57,7 @@ class AutoVlessVpnService :
         private const val ACTION_START = "START"
         private const val ACTION_STOP = "STOP"
         private const val ACTION_CONFIRM_CONNECTED = "CONFIRM_CONNECTED"
+        private const val ACTION_DISABLE_KILL_SWITCH = "DISABLE_KILL_SWITCH"
 
         private const val NOTIFICATION_CHANNEL_ID = "autovless_vpn"
         private const val NOTIFICATION_ID = 1001
@@ -91,6 +92,13 @@ class AutoVlessVpnService :
             context.startService(intent)
         }
 
+        fun disableKillSwitch(context: Context) {
+            val intent = Intent(context, AutoVlessVpnService::class.java).apply {
+                action = ACTION_DISABLE_KILL_SWITCH
+            }
+            context.startService(intent)
+        }
+
         fun confirmConnected(context: Context) {
             val intent = Intent(
                 context,
@@ -112,6 +120,7 @@ class AutoVlessVpnService :
             )
 
     private var commandServer: CommandServer? = null
+    @Volatile private var activeConfig: String? = null
     private var singBoxLogClient: SingBoxLogClient? = null
     private var tunDescriptor: ParcelFileDescriptor? = null
 
@@ -245,11 +254,14 @@ class AutoVlessVpnService :
                 ) {
 
                     executor.execute {
-                        startVpn(
-                            config,
-                            connectionId,
-                            startId
-                        )
+                        if (KillSwitchManager.isBlocking(this) &&
+                            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE &&
+                            commandServer != null
+                        ) {
+                            reconnectFromKillSwitch(config, connectionId, startId)
+                        } else {
+                            startVpn(config, connectionId, startId)
+                        }
                     }
 
                 } else {
@@ -276,11 +288,23 @@ class AutoVlessVpnService :
                 }
             }
 
+            ACTION_DISABLE_KILL_SWITCH -> {
+                executor.execute {
+                    KillSwitchManager.setEnabled(this, false)
+                    KillSwitchManager.setBlocking(this, false)
+                    stopVpn(startId)
+                }
+            }
+
             else -> {
                 if (intent == null) {
                     DiagnosticLogStore.append(this, "Android перезапустил VPN-службу; восстанавливаю последний узел")
                     executor.execute {
-                        restoreLastSuccessfulConnection(startId)
+                        if (KillSwitchManager.isBlocking(this)) {
+                            startKillSwitchTunnel(startId)
+                        } else {
+                            restoreLastSuccessfulConnection(startId)
+                        }
                     }
                 } else {
                     Log.w(TAG, "Unknown service action: ${intent.action}")
@@ -288,7 +312,11 @@ class AutoVlessVpnService :
             }
         }
 
-        return if (intent?.action == ACTION_STOP) START_NOT_STICKY else START_STICKY
+        return if (intent?.action == ACTION_STOP && !KillSwitchManager.isEnabled(this)) {
+            START_NOT_STICKY
+        } else {
+            START_STICKY
+        }
     }
 
     private fun restoreLastSuccessfulConnection(startId: Int) {
@@ -318,9 +346,14 @@ class AutoVlessVpnService :
             }
         }
 
-        DiagnosticLogStore.append(this, "Не удалось восстановить VPN: нет сохранённого рабочего узла")
-        VpnStatus.set(VpnConnectionState.ERROR)
-        stopVpn(startId)
+        if (KillSwitchManager.isEnabled(this)) {
+            DiagnosticLogStore.append(this, "Не удалось восстановить сервер; включаю внутреннюю блокировку")
+            startKillSwitchTunnel(startId)
+        } else {
+            DiagnosticLogStore.append(this, "Не удалось восстановить VPN: нет сохранённого рабочего узла")
+            VpnStatus.set(VpnConnectionState.ERROR)
+            stopVpn(startId)
+        }
     }
 
     private fun startVpn(
@@ -386,10 +419,12 @@ class AutoVlessVpnService :
                     "Starting sing-box service"
                 )
 
+                KillSwitchManager.setBlocking(this, false)
                 server.startOrReloadService(
                     config,
                     OverrideOptions()
                 )
+                activeConfig = config
 
                 singBoxLogClient =
                     SingBoxLogClient(this).also {
@@ -432,11 +467,16 @@ class AutoVlessVpnService :
                     getString(R.string.vpn_log_connection_error, e.localizedVpnMessage(this))
                 )
 
-                stopVpn(startId, startId)
-
-                VpnStatus.set(
-                    VpnConnectionState.ERROR
-                )
+                if (KillSwitchManager.isEnabled(this)) {
+                    if (commandServer != null) {
+                        enterKillSwitchMode(startId, config)
+                    } else {
+                        executor.execute { startKillSwitchTunnel(startId) }
+                    }
+                } else {
+                    stopVpn(startId, startId)
+                    VpnStatus.set(VpnConnectionState.ERROR)
+                }
 
             } finally {
                 isStarting = false
@@ -490,6 +530,7 @@ class AutoVlessVpnService :
 
         commandServer =
             null
+        activeConfig = null
 
         try {
             tunDescriptor
@@ -525,7 +566,14 @@ class AutoVlessVpnService :
                 return
             }
 
+            if (KillSwitchManager.isEnabled(this)) {
+                enterKillSwitchMode(stopStartId, activeConfig)
+                return
+            }
+
+            KillSwitchManager.setBlocking(this, false)
             releaseVpnResources()
+            activeConfig = null
 
             currentSessionStartId = 0
 
@@ -829,11 +877,13 @@ class AutoVlessVpnService :
         builder.addDnsServer("77.88.8.8")
         builder.addDnsServer("77.88.8.1")
 
-        AppRoutingConfigurator.apply(
-            this,
-            builder,
-            RoutingSettingsStore.load(this)
-        )
+        if (!KillSwitchManager.isBlocking(this)) {
+            AppRoutingConfigurator.apply(
+                this,
+                builder,
+                RoutingSettingsStore.load(this)
+            )
+        }
 
         val descriptor =
             builder.establish()
@@ -1637,8 +1687,12 @@ class AutoVlessVpnService :
             .filterNot { it.id == activeId }
         val candidates = spreadFailoverCandidates(allCandidates, MAX_FAILOVER_CANDIDATES)
         if (candidates.isEmpty()) {
-            VpnStatus.set(VpnConnectionState.ERROR)
-            DiagnosticLogStore.append(this, "Автопереключение: в выбранном режиме нет запасных узлов")
+            if (KillSwitchManager.isEnabled(this)) {
+                enterKillSwitchMode(currentSessionStartId, activeConfig)
+            } else {
+                VpnStatus.set(VpnConnectionState.ERROR)
+                DiagnosticLogStore.append(this, "Автопереключение: в выбранном режиме нет запасных узлов")
+            }
             return
         }
 
@@ -1676,10 +1730,13 @@ class AutoVlessVpnService :
                 )
                 if (LibboxValidator.validate(config).isFailure) continue
                 val server = commandServer ?: return
+                KillSwitchManager.setBlocking(this, false)
                 server.startOrReloadService(config, OverrideOptions())
+                activeConfig = config
                 Thread.sleep(5_000L)
                 if (checkTunnelInternet()) {
                     VpnStatus.setActiveConnectionId(candidate.id)
+                    ConnectionStore.rememberSuccessful(this, candidate.id)
                     VpnStatus.set(VpnConnectionState.CONNECTED)
                     healthFailures = 0
                     updateForegroundNotification("NOVA VPN · " + candidate.name)
@@ -1690,8 +1747,153 @@ class AutoVlessVpnService :
                 Log.w(TAG, "Automatic failover candidate failed", error)
             }
         }
-        VpnStatus.set(VpnConnectionState.ERROR)
-        DiagnosticLogStore.append(this, "Автопереключение: все сохранённые узлы проверены, рабочий не найден")
+        if (KillSwitchManager.isEnabled(this)) {
+            enterKillSwitchMode(currentSessionStartId, activeConfig)
+        } else {
+            VpnStatus.set(VpnConnectionState.ERROR)
+            DiagnosticLogStore.append(this, "Автопереключение: все сохранённые узлы проверены, рабочий не найден")
+        }
+    }
+
+    private fun reconnectFromKillSwitch(
+        config: String,
+        connectionId: String,
+        startId: Int
+    ) {
+        synchronized(this) {
+            val server = commandServer ?: run {
+                startVpn(config, connectionId, startId)
+                return
+            }
+            if (isStarting) return
+            isStarting = true
+            currentSessionStartId = startId
+            VpnStatus.setActiveConnectionId(connectionId)
+            VpnStatus.set(VpnConnectionState.CONNECTING)
+            try {
+                if (LibboxValidator.validate(config).isFailure) {
+                    throw IllegalArgumentException("Некорректная конфигурация сервера")
+                }
+                KillSwitchManager.setBlocking(this, false)
+                server.startOrReloadService(config, OverrideOptions())
+                activeConfig = config
+                VpnStatus.set(VpnConnectionState.VERIFYING)
+                updateForegroundNotification("Проверяю восстановленное подключение…")
+                startHealthMonitor()
+                DiagnosticLogStore.append(this, "Пробую восстановить VPN из режима Kill Switch")
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not reconnect from Kill Switch", error)
+                runCatching {
+                    val blockConfig = KillSwitchManager.createBlockingConfig(config)
+                    if (LibboxValidator.validate(blockConfig).isFailure) {
+                        throw IllegalStateException("Некорректная конфигурация блокировки")
+                    }
+                    KillSwitchManager.setBlocking(this, true)
+                    server.startOrReloadService(blockConfig, OverrideOptions())
+                    activeConfig = config
+                    VpnStatus.setActiveConnectionId(null)
+                    VpnStatus.set(VpnConnectionState.KILL_SWITCH_ACTIVE)
+                    updateForegroundNotification("NOVA Kill Switch · трафик заблокирован")
+                    DiagnosticLogStore.append(this, "Восстановление не удалось; внутренняя блокировка включена")
+                }.onFailure {
+                    Log.e(TAG, "Unable to restore the block route", it)
+                    VpnStatus.set(VpnConnectionState.ERROR)
+                }
+            } finally {
+                isStarting = false
+            }
+        }
+    }
+
+    private fun enterKillSwitchMode(
+        startId: Int,
+        sourceConfig: String? = activeConfig
+    ) {
+        if (!KillSwitchManager.isEnabled(this)) {
+            KillSwitchManager.setBlocking(this, false)
+            stopVpn(startId)
+            return
+        }
+
+        val server = commandServer
+        if (server == null) {
+            startKillSwitchTunnel(startId)
+            return
+        }
+
+        try {
+            val blockConfig = sourceConfig?.let {
+                runCatching { KillSwitchManager.createBlockingConfig(it) }.getOrNull()
+            }?.takeIf { LibboxValidator.validate(it).isSuccess }
+                ?: KillSwitchManager.createBlockingOnlyConfig()
+
+            if (LibboxValidator.validate(blockConfig).isFailure) {
+                throw IllegalStateException("Конфигурация блокировки не прошла проверку")
+            }
+
+            KillSwitchManager.setBlocking(this, true)
+            server.startOrReloadService(blockConfig, OverrideOptions())
+            activeConfig = sourceConfig
+            stopHealthMonitor()
+            VpnStatus.setActiveConnectionId(null)
+            VpnStatus.set(VpnConnectionState.KILL_SWITCH_ACTIVE)
+            updateForegroundNotification("NOVA Kill Switch · весь трафик заблокирован")
+            DiagnosticLogStore.append(
+                this,
+                "NOVA Kill Switch включён: VPN-интерфейс удерживается, трафик устройства отбрасывается"
+            )
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to activate internal Kill Switch", error)
+            KillSwitchManager.setBlocking(false)
+            VpnStatus.set(VpnConnectionState.ERROR)
+            DiagnosticLogStore.append(
+                this,
+                "Внутренний Kill Switch не смог включить блокирующий маршрут"
+            )
+        }
+    }
+
+    private fun startKillSwitchTunnel(startId: Int) {
+        synchronized(this) {
+            if (commandServer != null) {
+                enterKillSwitchMode(startId, activeConfig)
+                return
+            }
+            if (isStarting) return
+
+            isStarting = true
+            currentSessionStartId = startId
+            try {
+                KillSwitchManager.setBlocking(this, true)
+                VpnStatus.set(VpnConnectionState.CONNECTING)
+                val server = CommandServer(createCommandServerHandler(startId), this)
+                commandServer = server
+                server.start()
+                startPhysicalNetworkMonitor()
+
+                val blockConfig = KillSwitchManager.createBlockingOnlyConfig()
+                if (LibboxValidator.validate(blockConfig).isFailure) {
+                    throw IllegalStateException("Конфигурация блокировки не прошла проверку")
+                }
+                server.startOrReloadService(blockConfig, OverrideOptions())
+                activeConfig = null
+                singBoxLogClient = SingBoxLogClient(this).also { it.start() }
+                stopHealthMonitor()
+                VpnStatus.setActiveConnectionId(null)
+                VpnStatus.set(VpnConnectionState.KILL_SWITCH_ACTIVE)
+                updateForegroundNotification("NOVA Kill Switch · весь трафик заблокирован")
+                DiagnosticLogStore.append(this, "Аварийный блокирующий TUN запущен внутри NOVA")
+            } catch (error: Exception) {
+                Log.e(TAG, "Failed to create internal Kill Switch TUN", error)
+                KillSwitchManager.setBlocking(false)
+                releaseVpnResources()
+                currentSessionStartId = 0
+                VpnStatus.set(VpnConnectionState.ERROR)
+                DiagnosticLogStore.append(this, "Не удалось поднять внутренний блокирующий TUN")
+            } finally {
+                isStarting = false
+            }
+        }
     }
 
     private fun spreadFailoverCandidates(
