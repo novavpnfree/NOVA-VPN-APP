@@ -35,6 +35,22 @@ object SingBoxRoutingConfigBuilder {
                 .sorted()
                 .toList()
 
+        val russianPackages = routing.russianPackages
+            .asSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .sorted()
+            .toList()
+
+        val bankingPackages = routing.bankingPackages
+            .asSequence()
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .distinct()
+            .sorted()
+            .toList()
+
         val domains =
             routing.domains
                 .asSequence()
@@ -91,6 +107,14 @@ object SingBoxRoutingConfigBuilder {
                   "outbound": "proxy"
                 }
             """.trimIndent()
+
+        if (routing.bypassRussianAppsEnabled && russianPackages.isNotEmpty()) {
+            rules += packageRule(russianPackages, "direct")
+        }
+
+        if (routing.bypassBankingAppsEnabled && bankingPackages.isNotEmpty()) {
+            rules += packageRule(bankingPackages, "direct")
+        }
 
         if (routing.siteEnabled) {
             rules +=

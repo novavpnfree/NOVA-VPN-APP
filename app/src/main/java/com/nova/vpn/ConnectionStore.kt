@@ -16,6 +16,7 @@ object ConnectionStore {
     private const val PREFS = "nova_connections"
     private const val KEY = "items"
     private const val KEY_LAST_SUCCESSFUL_ID = "last_successful_id"
+    private const val KEY_SELECTED_ID = "selected_connection_id"
 
     fun loadAll(context: Context): List<SavedConnection> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
@@ -44,12 +45,25 @@ object ConnectionStore {
         mode: SubscriptionMode = SubscriptionManager.loadMode(context)
     ): List<SavedConnection> {
         // Keep both categories locally, but never mix their nodes during auto-selection.
-        val allSources = SubscriptionManager.allSources.mapTo(HashSet()) { it.name }
-        val selectedSources = SubscriptionManager.sourcesFor(mode).mapTo(HashSet()) { it.name }
+        val userSources = UserSubscriptionStore.load(context)
+        val allSources = (SubscriptionManager.allSources + userSources).mapTo(HashSet()) { it.name }
+        val selectedSources = (SubscriptionManager.sourcesFor(mode) + userSources.filter { it.mode == mode })
+            .mapTo(HashSet()) { it.name }
         val current = loadAll(context)
         val retained = current.filter { it.source == "manual" || it.source in allSources }
         if (retained.size != current.size) save(context, retained)
-        return retained.filter { it.source in selectedSources }
+        return retained.filter { it.source == "manual" || it.source in selectedSources }
+    }
+
+    fun selectedId(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SELECTED_ID, null)
+
+    fun select(context: Context, connectionId: String?) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
+            if (connectionId.isNullOrBlank()) remove(KEY_SELECTED_ID)
+            else putString(KEY_SELECTED_ID, connectionId)
+        }.apply()
     }
 
     fun lastSuccessfulId(context: Context): String? =

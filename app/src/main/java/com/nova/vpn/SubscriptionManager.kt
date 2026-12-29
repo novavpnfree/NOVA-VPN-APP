@@ -147,7 +147,7 @@ object SubscriptionManager {
         context: Context,
         mode: SubscriptionMode = loadMode(context)
     ): RefreshResult {
-        val selectedSources = sourcesFor(mode)
+        val selectedSources = sourcesFor(mode) + UserSubscriptionStore.load(context).filter { it.mode == mode }
         val pool = Executors.newFixedThreadPool(8)
         val futures = try {
             pool.invokeAll(
