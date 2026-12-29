@@ -888,7 +888,7 @@ class MainActivity : Activity() {
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val glow = ObjectAnimator.ofFloat(connectButton, View.ELEVATION, dp(9).toFloat(), dp(18).toFloat()).apply {
+            val glow = ObjectAnimator.ofFloat(connectButton, View.TRANSLATION_Z, dp(9).toFloat(), dp(18).toFloat()).apply {
                 duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
                 repeatMode = ObjectAnimator.REVERSE
