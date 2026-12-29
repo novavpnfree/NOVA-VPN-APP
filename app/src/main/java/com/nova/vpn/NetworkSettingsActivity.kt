@@ -50,6 +50,7 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var generalContent: LinearLayout
     private lateinit var connectionContent: LinearLayout
     private lateinit var settingsHeader: TextView
+    private lateinit var settingsSubtitle: TextView
     private lateinit var connectionEntryButton: Button
     private lateinit var connectionBackButton: Button
     private lateinit var dnsInput: EditText
@@ -104,10 +105,11 @@ class NetworkSettingsActivity : Activity() {
         scroll.addView(root)
         settingsHeader = text("НАСТРОЙКИ NOVA", 25f, white, true)
         root.addView(settingsHeader)
-        root.addView(text("ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
+        settingsSubtitle = text("ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ", 10f, ice, true).apply {
             letterSpacing = 0.08f
             setPadding(0, dp(5), 0, dp(16))
-        })
+        }
+        root.addView(settingsSubtitle)
 
         generalContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -442,6 +444,13 @@ class NetworkSettingsActivity : Activity() {
 
         if (::settingsHeader.isInitialized) {
             settingsHeader.text = if (connection) "СОЕДИНЕНИЕ" else "НАСТРОЙКИ NOVA"
+        }
+        if (::settingsSubtitle.isInitialized) {
+            settingsSubtitle.text = if (connection) {
+                "DNS И ПАРАМЕТРЫ VPN-ТУННЕЛЯ"
+            } else {
+                "ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ"
+            }
         }
     }
 

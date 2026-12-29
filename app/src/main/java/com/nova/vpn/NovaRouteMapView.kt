@@ -59,13 +59,14 @@ class NovaRouteMapView(context: Context) : View(context) {
     private val sourceLon = 37.6173
 
     fun setConnectionState(isConnected: Boolean, isConnecting: Boolean) {
+        val changed = connected != isConnected || connecting != isConnecting
         connected = isConnected
         connecting = isConnecting
         if (!connected) {
             destination = null
             destinationPending = false
         }
-        updateAnimator()
+        if (changed) updateAnimator()
         invalidate()
     }
 
