@@ -14,6 +14,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -650,7 +651,7 @@ class NetworkSettingsActivity : Activity() {
             hint = "Название (например, Мой сервер)"
             setTextColor(white)
             setHintTextColor(muted)
-            singleLine = true
+            isSingleLine = true
         }
         val urlInput = EditText(this).apply {
             hint = "https://example.com/sub"
@@ -658,7 +659,7 @@ class NetworkSettingsActivity : Activity() {
             setHintTextColor(muted)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_URI
-            singleLine = true
+            isSingleLine = true
         }
         val modeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL
