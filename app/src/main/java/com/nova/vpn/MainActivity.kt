@@ -76,12 +76,12 @@ class MainActivity : Activity() {
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val BG = 0xFF07150F.toInt()
-        private const val PANEL = 0xFF102219.toInt()
-        private const val PANEL_LIGHT = 0xFF183025.toInt()
-        private const val ICE = 0xFFB6ED76.toInt()
-        private const val WHITE = 0xFFEAF3E9.toInt()
-        private const val MUTED = 0xFF91A79A.toInt()
+        private const val BG = 0xFF0A0816.toInt()
+        private const val PANEL = 0xFF17132A.toInt()
+        private const val PANEL_LIGHT = 0xFF211A3A.toInt()
+        private const val ICE = 0xFFB99BFF.toInt()
+        private const val WHITE = 0xFFF4F0FF.toInt()
+        private const val MUTED = 0xFFA89EBB.toInt()
         private const val HAPP_CHS_LINK = "happ://crypt5/fzvdrZMp9JgoiO9hAOQqC4PH10uKJC8MEQHAzceiVEid4gcSpXJf5GDUj+XBtCR1ulwbE0B8jmSlv9j2kla3fmkZgnTyN8uhIzsKV5F+utNHcLewF01iTTyCWyYHs8TwLgw47M23rqQ=dHHg8QJhwimT2FEgv3/tMe5Lq8iR81TuPWfA0kC5d+eT/z+Pvo9picKjf/CCuaJAY78ig74wJ1kWHdtLt5+7BU85deR1lug+DE18U4uvNYex7WnLGMwylAIBcljxRGRSFtuZfnQnh0Yp0hzRuvj2zJ6JcjjFQ8OEj1uYS6KNU4xrvLDNV71JSQTwUJQQisIqcD8Y1K6lrcTlNCadA3k78WyBP2lz7Pfb2TWnUNVp2/y7JBqVVqz2EgurDcucsxyFiOFQ25tqmwlkYZz6tQjxbyUPFRzBQcBlgWhCZ6s6Lfc/LJCovOOPLthiYLHVUlDWSWmG+MpgsImWHQmCjGLOTBkkBXa1UMR44UbbNHC1RvG6qx5LFqn2/6+renF9RCJVsUAyBs1nyKYzCNaNXbDr5MfszqpOz92TN9UlO+wWn5o6ev0LcptdHJ+y2Yvs9ryJsMXR9c93ZG+Rya4uh1wOiI91Xv2fsS0wlOzw2SpfcdNgdsTo/00CPa5IJtx8owCsX+faoSDPhx36LujFWUXPw6YF5HiD/pFu22XL8cvdJT0ymWV3GUoXoY7Mwh6IdLs6pjqVNFLsragYMfyA5zci0DcherCFJw9MWUjvfQQc7vdIopRIXm/dq1CxeQoUUfg4VrZkUMlqCj09mORGfLtq/r8h+Llxl583fwyvT49ofoo=ff"
         private const val MAX_AUTOPICK_CANDIDATES = 1_200
         private const val MAX_RANK_CANDIDATES = 420
