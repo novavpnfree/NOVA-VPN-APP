@@ -3,6 +3,8 @@ package com.nova.vpn
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.ColorStateList
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -21,12 +23,13 @@ import android.widget.TextView
 import android.widget.Toast
 
 class NetworkSettingsActivity : Activity() {
-    private val bg = 0xFF07150F.toInt()
-    private val panel = 0xFF102219.toInt()
-    private val panelLight = 0xFF183025.toInt()
-    private val white = 0xFFEAF3E9.toInt()
-    private val muted = 0xFF91A79A.toInt()
-    private val ice = 0xFFB6ED76.toInt()
+    private val bg = 0xFF0A0816.toInt()
+    private val panel = 0xFF17132A.toInt()
+    private val panelLight = 0xFF211A3A.toInt()
+    private val white = 0xFFF4F0FF.toInt()
+    private val muted = 0xFFA89EBB.toInt()
+    private val ice = 0xFFB99BFF.toInt()
+    private val HAPP_CHS_LINK = "happ://crypt5/fzvdrZMp9JgoiO9hAOQqC4PH10uKJC8MEQHAzceiVEid4gcSpXJf5GDUj+XBtCR1ulwbE0B8jmSlv9j2kla3fmkZgnTyN8uhIzsKV5F+utNHcLewF01iTTyCWyYHs8TwLgw47M23rqQ=dHHg8QJhwimT2FEgv3/tMe5Lq8iR81TuPWfA0kC5d+eT/z+Pvo9picKjf/CCuaJAY78ig74wJ1kWHdtLt5+7BU85deR1lug+DE18U4uvNYex7WnLGMwylAIBcljxRGRSFtuZfnQnh0Yp0hzRuvj2zJ6JcjjFQ8OEj1uYS6KNU4xrvLDNV71JSQTwUJQQisIqcD8Y1K6lrcTlNCadA3k78WyBP2lz7Pfb2TWnUNVp2/y7JBqVVqz2EgurDcucsxyFiOFQ25tqmwlkYZz6tQjxbyUPFRzBQcBlgWhCZ6s6Lfc/LJCovOOPLthiYLHVUlDWSWmG+MpgsImWHQmCjGLOTBkkBXa1UMR44UbbNHC1RvG6qx5LFqn2/6+renF9RCJVsUAyBs1nyKYzCNaNXbDr5MfszqpOz92TN9UlO+wWn5o6ev0LcptdHJ+y2Yvs9ryJsMXR9c93ZG+Rya4uh1wOiI91Xv2fsS0wlOzw2SpfcdNgdsTo/00CPa5IJtx8owCsX+faoSDPhx36LujFWUXPw6YF5HiD/pFu22XL8cvdJT0ymWV3GUoXoY7Mwh6IdLs6pjqVNFLsragYMfyA5zci0DcherCFJw9MWUjvfQQc7vdIopRIXm/dq1CxeQoUUfg4VrZkUMlqCj09mORGfLtq/r8h+Llxl583fwyvT49ofoo=ff"
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var ipv4Switch: Switch
@@ -38,6 +41,9 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var selectedAppsText: TextView
     private lateinit var domainsInput: EditText
     private lateinit var backgroundStatus: TextView
+    private lateinit var killSwitchToggle: Switch
+    private lateinit var killSwitchStatusText: TextView
+    private var updatingKillSwitchUi = false
 
     private var appMode = RoutingMode.ONLY_SELECTED_VIA_VPN
     private var siteMode = RoutingMode.ONLY_SELECTED_VIA_VPN
@@ -76,6 +82,74 @@ class NetworkSettingsActivity : Activity() {
             letterSpacing = 0.08f
             setPadding(0, dp(5), 0, dp(20))
         })
+
+        val killSwitchCard = card()
+        root.addView(killSwitchCard, margin(bottom = 13))
+        val killSwitchHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        killSwitchHeader.addView(
+            text("NOVA KILL SWITCH", 15f, white, true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        killSwitchToggle = Switch(this).apply {
+            isChecked = KillSwitchManager.isEnabled(this@NetworkSettingsActivity)
+        }
+        killSwitchHeader.addView(killSwitchToggle)
+        killSwitchCard.addView(killSwitchHeader)
+        killSwitchStatusText = text("", 11f, ice, true).apply {
+            setPadding(0, dp(7), 0, dp(4))
+        }
+        killSwitchCard.addView(killSwitchStatusText)
+        killSwitchCard.addView(text(
+            "При потере всех серверов NOVA удерживает VPN-туннель и блокирует исходящий трафик до восстановления соединения. Защита действует, пока Android не завершил VPN-службу.",
+            11f, muted
+        ))
+        killSwitchToggle.setOnCheckedChangeListener { _, enabled ->
+            if (updatingKillSwitchUi) return@setOnCheckedChangeListener
+            val protectionActive = KillSwitchManager.isBlocking(this) ||
+                VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
+            if (!enabled && protectionActive) {
+                updatingKillSwitchUi = true
+                killSwitchToggle.isChecked = true
+                updatingKillSwitchUi = false
+                AlertDialog.Builder(this)
+                    .setTitle("Выключить NOVA Kill Switch?")
+                    .setMessage("Сейчас NOVA блокирует трафик. После выключения защита снимется и интернет сможет идти напрямую.")
+                    .setPositiveButton("ВЫКЛЮЧИТЬ") { _, _ ->
+                        KillSwitchManager.setEnabled(this, false)
+                        AutoVlessVpnService.disableKillSwitch(this)
+                        updateKillSwitchUi()
+                    }
+                    .setNegativeButton("ОСТАВИТЬ ВКЛЮЧЁННЫМ") { _, _ ->
+                        updateKillSwitchUi()
+                    }
+                    .show()
+            } else {
+                KillSwitchManager.setEnabled(this, enabled)
+                updateKillSwitchUi()
+                if (enabled) {
+                    Toast.makeText(this, "NOVA Kill Switch включён.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        updateKillSwitchUi()
+
+        if (SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST) {
+            val happCard = card()
+            root.addView(happCard, margin(bottom = 13))
+            happCard.addView(text("ЗАЩИЩЁННАЯ ПОДПИСКА · HAPP", 10f, ice, true))
+            happCard.addView(text(
+                "Ссылка crypt5 открывается в Happ. NOVA не расшифровывает эту защищённую подписку.",
+                11f, muted
+            ).apply { setPadding(0, dp(7), 0, dp(9)) })
+            val openHappButton = button("ОТКРЫТЬ В HAPP")
+            happCard.addView(openHappButton)
+            openHappButton.setOnClickListener { openHappSubscription() }
+        }
+
+
 
         val ipCard = card()
         root.addView(ipCard, margin(bottom = 13))
@@ -137,7 +211,7 @@ class NetworkSettingsActivity : Activity() {
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             background = rounded(panelLight, 13)
-            backgroundTintList = ColorStateList.valueOf(0xFF344D6B.toInt())
+            backgroundTintList = ColorStateList.valueOf(0xFF6652A5.toInt())
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         siteCard.addView(domainsInput, margin(top = 10))
@@ -241,6 +315,42 @@ class NetworkSettingsActivity : Activity() {
         }
     }
 
+    private fun updateKillSwitchUi() {
+        if (!::killSwitchStatusText.isInitialized || !::killSwitchToggle.isInitialized) return
+        val enabled = KillSwitchManager.isEnabled(this)
+        val blocking = KillSwitchManager.isBlocking(this) &&
+            VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
+        if (killSwitchToggle.isChecked != enabled) {
+            updatingKillSwitchUi = true
+            killSwitchToggle.isChecked = enabled
+            updatingKillSwitchUi = false
+        }
+        killSwitchStatusText.text = when {
+            blocking -> "АКТИВЕН · трафик заблокирован"
+            enabled && VpnStatus.state.value == VpnConnectionState.CONNECTED ->
+                "ВКЛЮЧЁН · защита вооружена"
+            enabled -> "ВКЛЮЧЁН · сработает при потере сервера"
+            else -> "ВЫКЛЮЧЕН"
+        }
+        killSwitchStatusText.setTextColor(if (blocking) 0xFFFFCE86.toInt() else if (enabled) ice else muted)
+    }
+
+    private fun openHappSubscription() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(HAPP_CHS_LINK))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        if (intent.resolveActivity(packageManager) != null) {
+            runCatching { startActivity(intent) }.onFailure {
+                Toast.makeText(this, "Не удалось открыть ссылку в Happ.", Toast.LENGTH_LONG).show()
+            }
+        } else {
+            Toast.makeText(
+                this,
+                "Для этой crypt5-ссылки требуется установленное приложение Happ.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun chooseApplications() {
         val apps = InstalledAppsLoader.load(this)
         if (apps.isEmpty()) {
@@ -309,7 +419,7 @@ class NetworkSettingsActivity : Activity() {
         background = GradientDrawable().apply {
             setColor(panel)
             cornerRadius = dp(19).toFloat()
-            setStroke(dp(1), 0xFF3A5E3E.toInt())
+            setStroke(dp(1), 0x665B4B81.toInt())
         }
     }
 
@@ -352,6 +462,12 @@ class NetworkSettingsActivity : Activity() {
         }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    override fun onResume() {
+        super.onResume()
+        updateKillSwitchUi()
+        updateBackgroundStatus()
+    }
 
     override fun onPause() {
         if (uiReady) {

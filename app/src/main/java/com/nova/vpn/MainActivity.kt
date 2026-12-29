@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private lateinit var diagnosticButton: Button
     @Volatile private var diagnosticRunning = false
     @Volatile private var refreshingSubscriptions = false
+    @Volatile private var pendingRefreshMode: SubscriptionMode? = null
+    @Volatile private var pendingRefreshShowToast = false
     @Volatile private var busy = false
     @Volatile private var selectingAutomatically = false
     @Volatile private var cancelRequested = false
@@ -107,18 +109,15 @@ class MainActivity : Activity() {
     private fun buildUi() {
         backgroundGradient = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF06140E.toInt(), 0xFF0D2118.toInt(), 0xFF071710.toInt())
+            intArrayOf(0xFF0A0816.toInt(), 0xFF17102D.toInt(), 0xFF0D0A1C.toInt())
         )
-        val scroll = ScrollView(this).apply {
-            background = backgroundGradient
-            isFillViewport = true
-        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(30))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(18), dp(11), dp(18), dp(10))
+            background = backgroundGradient
         }
-        scroll.addView(root)
-        setContentView(scroll)
+        setContentView(root)
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -127,20 +126,18 @@ class MainActivity : Activity() {
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        brand.addView(label("NOVA VPN", 30f, WHITE, true).apply {
-            letterSpacing = 0.10f
+        brand.addView(label("NOVA VPN", 27f, WHITE, true).apply {
+            letterSpacing = 0.06f
         })
-        brand.addView(label("АВТОМАТИЧЕСКИЙ ВЫБОР СЕРВЕРА", 10f, ICE, true).apply {
-            letterSpacing = 0.08f
-            setPadding(0, dp(5), 0, dp(20))
+        brand.addView(label("БЫСТРОЕ И ЗАЩИЩЁННОЕ ПОДКЛЮЧЕНИЕ", 9f, ICE, true).apply {
+            letterSpacing = 0.04f
+            setPadding(0, dp(3), 0, 0)
         })
-        header.addView(
-            brand,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
+        header.addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
         val settingsGear = TextView(this).apply {
             text = "⚙"
-            textSize = 27f
+            textSize = 25f
             gravity = Gravity.CENTER
             setTextColor(ICE)
             contentDescription = "Настройки"
@@ -148,31 +145,22 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(PANEL)
-                setStroke(dp(1), 0xFF5D8B4B.toInt())
+                setColor(0xFF211A3A.toInt())
+                setStroke(dp(1), 0xFF8065C8.toInt())
             }
             setOnClickListener {
-                animate().rotationBy(90f).setDuration(240L).start()
+                animate().rotationBy(90f).setDuration(220L).start()
                 startActivity(Intent(this@MainActivity, NetworkSettingsActivity::class.java))
             }
         }
-        header.addView(
-            settingsGear,
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                gravity = Gravity.TOP
-                topMargin = dp(2)
-                marginStart = dp(10)
-            }
-        )
-        root.addView(header, marginParams(bottom = 5))
+        header.addView(settingsGear, LinearLayout.LayoutParams(dp(46), dp(46)))
+        root.addView(header, marginParams(bottom = dp(10)))
 
-        val modeSection = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        modeSection.addView(label("ВЫБЕРИТЕ ТИП ОГРАНИЧЕНИЙ", 10f, MUTED, true).apply {
+        root.addView(label("РЕЖИМ РАБОТЫ", 9f, MUTED, true).apply {
             letterSpacing = 0.10f
-            setPadding(0, dp(8), 0, dp(10))
+            setPadding(0, 0, 0, dp(6))
         })
+
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -181,154 +169,101 @@ class MainActivity : Activity() {
         whitelistModeCard = createModeCard(SubscriptionMode.WHITELIST)
         modeRow.addView(
             blacklistModeCard,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(7)
-            }
+            LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginEnd = dp(6) }
         )
         modeRow.addView(
             whitelistModeCard,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(7)
-            }
+            LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginStart = dp(6) }
         )
-        modeSection.addView(modeRow)
-        root.addView(modeSection, marginParams(bottom = 16))
+        root.addView(modeRow, marginParams(bottom = dp(9)))
         updateModeSelection()
 
-        val statusCard = card(PANEL)
-        root.addView(statusCard, marginParams(bottom = 16))
-        statusCard.addView(label("СОСТОЯНИЕ ПОДКЛЮЧЕНИЯ", 10f, MUTED, true).apply {
+        val statusCard = card(PANEL).apply {
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        statusCard.addView(label("СОСТОЯНИЕ", 9f, MUTED, true).apply {
             letterSpacing = 0.10f
         })
-        stateText = label("Отключено", 25f, WHITE, true).apply {
-            setPadding(0, dp(8), 0, dp(4))
+        stateText = label("Отключено", 22f, WHITE, true).apply {
+            setPadding(0, dp(3), 0, dp(1))
         }
         statusCard.addView(stateText)
-        detailText = label("Нажмите кнопку для подключения.", 13f, MUTED)
+        detailText = label("Нажмите подключить для автоматического выбора сервера.", 11f, MUTED)
+        detailText.maxLines = 2
+        detailText.ellipsize = android.text.TextUtils.TruncateAt.END
         statusCard.addView(detailText)
-        serverText = label("Сервер: автоматически", 12f, ICE, true).apply {
-            setPadding(0, dp(12), 0, 0)
+        serverText = label("Сервер: автоматически", 10f, ICE, true).apply {
+            setPadding(0, dp(4), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         statusCard.addView(serverText)
+        diagnosticText = label("Интернет и Telegram ещё не проверялись.", 9f, MUTED).apply {
+            setPadding(0, dp(4), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        statusCard.addView(diagnosticText)
+        root.addView(statusCard, marginParams(bottom = dp(4)))
+
+        root.addView(View(this), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.45f
+        ))
 
         connectButton = createConnectionOrb()
         root.addView(
             connectButton,
-            LinearLayout.LayoutParams(dp(204), dp(204)).apply {
+            LinearLayout.LayoutParams(dp(154), dp(154)).apply {
                 gravity = Gravity.CENTER
-                bottomMargin = dp(18)
+                topMargin = dp(2)
+                bottomMargin = dp(4)
             }
         )
-        connectButton.setOnClickListener {
-            handleConnectionButtonClick()
-        }
+        connectButton.setOnClickListener { handleConnectionButtonClick() }
 
-        val stats = card(PANEL)
-        root.addView(stats, marginParams(bottom = 14))
-        stats.addView(label("ПОДПИСКИ", 10f, MUTED, true).apply {
-            letterSpacing = 0.10f
-        })
-        nodesText = label("Серверов ЧС: 0", 18f, WHITE, true).apply {
-            setPadding(0, dp(7), 0, dp(3))
+        root.addView(View(this), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.35f
+        ))
+
+        val stats = card(PANEL).apply {
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
+        nodesText = label("Серверов: 0", 15f, WHITE, true)
         stats.addView(nodesText)
-        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 12f, MUTED)
+        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 10f, MUTED).apply {
+            setPadding(0, dp(2), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
         stats.addView(sourceSummaryText)
-        lastRefreshText = label(lastRefreshSummary(), 11f, MUTED).apply {
-            setPadding(0, dp(7), 0, 0)
+        lastRefreshText = label(lastRefreshSummary(), 9f, MUTED).apply {
+            setPadding(0, dp(2), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         stats.addView(lastRefreshText)
+        root.addView(stats, marginParams(bottom = dp(8)))
 
-        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ")
-        root.addView(refreshButton, marginParams(bottom = 10))
-        refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
-
-        val diagnostics = card(PANEL)
-        root.addView(diagnostics, marginParams(bottom = 14))
-        diagnostics.addView(label("ДИАГНОСТИКА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
-            letterSpacing = 0.10f
-        })
-        diagnosticText = label(
-            "Проверит доступ к интернету через текущее подключение.",
-            12f, MUTED
-        ).apply {
-            setPadding(0, dp(7), 0, dp(10))
-        }
-        diagnostics.addView(diagnosticText)
-        diagnosticButton = button("ПРОВЕРИТЬ СОЕДИНЕНИЕ")
-        diagnostics.addView(diagnosticButton)
-        diagnosticButton.setOnClickListener { runDiagnostics() }
-
-        val protection = card(PANEL)
-        root.addView(protection, marginParams(bottom = 14))
-        val protectionHeader = LinearLayout(this).apply {
+        val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val protectionLabels = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        protectionLabels.addView(label("ЗАЩИТА СОЕДИНЕНИЯ", 10f, MUTED, true).apply {
-            letterSpacing = 0.10f
-        })
-        protectionLabels.addView(label("NOVA KILL SWITCH", 16f, WHITE, true).apply {
-            setPadding(0, dp(6), 0, 0)
-        })
-        protectionHeader.addView(
-            protectionLabels,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        refreshButton = button("ОБНОВИТЬ")
+        diagnosticButton = button("ПРОВЕРИТЬ")
+        actionRow.addView(
+            refreshButton,
+            LinearLayout.LayoutParams(0, dp(45), 1f).apply { marginEnd = dp(5) }
         )
-        killSwitchToggle = Switch(this).apply {
-            isChecked = KillSwitchManager.isEnabled(this@MainActivity)
-            thumbTintList = ColorStateList.valueOf(0xFFE8F6D9.toInt())
-            trackTintList = ColorStateList.valueOf(0xFF5D8B4B.toInt())
-            setOnCheckedChangeListener { _, enabled -> onKillSwitchChanged(enabled) }
-        }
-        protectionHeader.addView(killSwitchToggle)
-        protection.addView(protectionHeader)
+        actionRow.addView(
+            diagnosticButton,
+            LinearLayout.LayoutParams(0, dp(45), 1f).apply { marginStart = dp(5) }
+        )
+        root.addView(actionRow, marginParams(bottom = dp(5)))
+        refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
+        diagnosticButton.setOnClickListener { runDiagnostics() }
 
-        killSwitchStatusText = label("", 12f, ICE, true).apply {
-            setPadding(0, dp(11), 0, dp(7))
-        }
-        protection.addView(killSwitchStatusText)
-        protection.addView(label(
-            "При потере всех серверов NOVA оставляет VPN-туннель активным и блокирует трафик до восстановления подключения.",
-            11f, MUTED
-        ).apply { setPadding(0, 0, 0, dp(5)) })
-        protection.addView(label(
-            "Защита работает, пока Android держит VPN-службу запущенной. Принудительная остановка приложения и перезагрузка могут снять внутренний туннель.",
-            10f, MUTED
-        ))
-        updateKillSwitchStatus()
-
-        happLinkCard = card(PANEL_LIGHT)
-        happLinkCard.addView(label("ЗАЩИЩЁННАЯ ПОДПИСКА · HAPP", 10f, ICE, true))
-        happLinkCard.addView(label(
-            "Ссылка crypt5 зашифрована для Happ и открывается там. NOVA не импортирует скрытые серверы из неё.",
-            11f, MUTED
-        ).apply { setPadding(0, dp(7), 0, dp(10)) })
-        val openHappButton = button("ОТКРЫТЬ В HAPP")
-        happLinkCard.addView(openHappButton)
-        openHappButton.setOnClickListener { openHappSubscription() }
-        root.addView(happLinkCard, marginParams(bottom = 14))
-        happLinkCard.visibility = if (
-            SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST
-        ) View.VISIBLE else View.GONE
-
-        root.addView(label(
-            "Сервер выбирается автоматически. При сбое выполняется переход к следующему.",
-            11f, MUTED
-        ))
-        root.addView(label(
-            "Серверы предоставлены внешними источниками.",
-            11f, MUTED
-        ).apply { setPadding(0, dp(10), 0, 0) })
-        root.addView(label(
-            "NOVA VPN · v${BuildConfig.VERSION_NAME}",
-            10f, MUTED
-        ).apply {
+        root.addView(label("NOVA VPN · v" + BuildConfig.VERSION_NAME, 9f, MUTED).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, 0)
         })
     }
 
@@ -354,18 +289,12 @@ class MainActivity : Activity() {
 
     private fun createModeCard(mode: SubscriptionMode): LinearLayout {
         val isBlacklist = mode == SubscriptionMode.BLACKLIST
-        val title = label(
-            if (isBlacklist) "ЧС · ЧЁРНЫЕ СПИСКИ" else "БС · БЕЛЫЕ СПИСКИ",
-            13f, WHITE, true
-        )
-        val subtitle = label(
-            if (isBlacklist) "Для сетей с блокировками" else "Для сетей с разрешёнными адресами",
-            11f, MUTED
-        ).apply {
-            setPadding(0, dp(7), 0, dp(10))
-        }
-        val status = label("НАЖМИТЕ ДЛЯ ВЫБОРА", 9f, MUTED, true).apply {
-            letterSpacing = 0.06f
+        val title = label(if (isBlacklist) "ЧС" else "БС", 19f, WHITE, true)
+        val subtitle = label(if (isBlacklist) "Чёрный список" else "Белый список", 10f, MUTED)
+            .apply { setPadding(0, dp(1), 0, 0) }
+        val status = label("НАЖМИТЕ ДЛЯ ВЫБОРА", 8f, MUTED, true).apply {
+            letterSpacing = 0.04f
+            setPadding(0, dp(2), 0, 0)
         }
         if (isBlacklist) {
             blacklistModeTitle = title
@@ -379,12 +308,12 @@ class MainActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(15), dp(13), dp(14))
-            minimumHeight = dp(112)
-            elevation = dp(5).toFloat()
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+            minimumHeight = dp(72)
+            elevation = dp(3).toFloat()
             isClickable = true
             isFocusable = true
-            foreground = RippleDrawable(ColorStateList.valueOf(0x447AE274), null, null)
+            foreground = RippleDrawable(ColorStateList.valueOf(0x557F6CE2), null, null)
             addView(title)
             addView(subtitle)
             addView(status)
@@ -395,33 +324,51 @@ class MainActivity : Activity() {
     private fun modeBackground(mode: SubscriptionMode, selected: Boolean) =
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            when {
-                !selected -> intArrayOf(0xD512281D.toInt(), 0xC50D1E15.toInt())
-                mode == SubscriptionMode.BLACKLIST ->
-                    intArrayOf(0xF02B5036.toInt(), 0xE01A3B29.toInt(), 0xE5122C1D.toInt())
-                else -> intArrayOf(0xF02C5540.toInt(), 0xE01A392A.toInt(), 0xE5122C1D.toInt())
+            if (selected) {
+                intArrayOf(0xFF46317C.toInt(), 0xFF2B2050.toInt())
+            } else {
+                intArrayOf(0xE51B1730.toInt(), 0xD5151128.toInt())
             }
         ).apply {
-            cornerRadius = dp(21).toFloat()
+            cornerRadius = dp(18).toFloat()
             setStroke(
                 if (selected) dp(2) else dp(1),
-                if (selected) 0xFFD2F9A5.toInt() else 0x557A9D7D.toInt()
+                if (selected) 0xFFC7AEFF.toInt() else 0x665B4B81.toInt()
             )
         }
 
     private fun selectMode(mode: SubscriptionMode) {
-        if (busy || refreshingSubscriptions) return
         val previous = SubscriptionManager.loadMode(this)
         if (previous == mode) {
             updateModeSelection(animate = true)
             return
         }
+
+        val previousState = VpnStatus.state.value
+        if (busy) {
+            cancelRequested = true
+            AutoVlessVpnService.stop(this)
+        } else if (previousState == VpnConnectionState.CONNECTED ||
+            previousState == VpnConnectionState.CONNECTING ||
+            previousState == VpnConnectionState.VERIFYING
+        ) {
+            AutoVlessVpnService.stop(this)
+        }
+
         SubscriptionManager.saveMode(this, mode)
         updateModeSelection(animate = true)
         updateNodeCount()
-        sourceSummaryText.text = sourceSummary(mode)
-        lastRefreshText.text = "Обновляю источники режима ${mode.shortTitle}…"
-        setDetails("Выбран режим ${mode.fullTitle}. Загружаю его отдельные подписки…")
+        lastRefreshText.text = lastRefreshSummary(mode)
+        setDetails(
+            if (busy || previousState == VpnConnectionState.CONNECTED ||
+                previousState == VpnConnectionState.CONNECTING ||
+                previousState == VpnConnectionState.VERIFYING
+            ) {
+                "Режим " + mode.shortTitle + " выбран. Следующее подключение будет использовать его подписки."
+            } else {
+                "Выбран режим " + mode.fullTitle + ". Обновляю его отдельные подписки…"
+            }
+        )
         refreshSubscriptions(showToast = false, mode = mode)
     }
 
@@ -433,30 +380,23 @@ class MainActivity : Activity() {
         whitelistModeCard.background = modeBackground(SubscriptionMode.WHITELIST, !blacklistSelected)
         blacklistModeTitle.setTextColor(if (blacklistSelected) WHITE else MUTED)
         whitelistModeTitle.setTextColor(if (!blacklistSelected) WHITE else MUTED)
-        blacklistModeSubtitle.setTextColor(if (blacklistSelected) 0xFFD9E8FF.toInt() else MUTED)
-        whitelistModeSubtitle.setTextColor(if (!blacklistSelected) 0xFFD9F7FA.toInt() else MUTED)
+        blacklistModeSubtitle.setTextColor(if (blacklistSelected) ICE else MUTED)
+        whitelistModeSubtitle.setTextColor(if (!blacklistSelected) ICE else MUTED)
         blacklistModeStatus.text = if (blacklistSelected) "● ВЫБРАНО" else "НАЖМИТЕ ДЛЯ ВЫБОРА"
         whitelistModeStatus.text = if (!blacklistSelected) "● ВЫБРАНО" else "НАЖМИТЕ ДЛЯ ВЫБОРА"
         blacklistModeStatus.setTextColor(if (blacklistSelected) ICE else MUTED)
-        whitelistModeStatus.setTextColor(if (!blacklistSelected) 0xFF9DE7E9.toInt() else MUTED)
-        if (::happLinkCard.isInitialized) {
-            happLinkCard.visibility = if (blacklistSelected) View.VISIBLE else View.GONE
-        }
+        whitelistModeStatus.setTextColor(if (!blacklistSelected) ICE else MUTED)
         if (animate) {
             val activeCard = if (blacklistSelected) blacklistModeCard else whitelistModeCard
             activeCard.animate().cancel()
             AnimatorSet().apply {
                 playTogether(
                     ObjectAnimator.ofFloat(activeCard, View.SCALE_X, 0.97f, 1.025f, 1f).apply {
-                        duration = 420L
+                        duration = 360L
                         interpolator = AccelerateDecelerateInterpolator()
                     },
                     ObjectAnimator.ofFloat(activeCard, View.SCALE_Y, 0.97f, 1.025f, 1f).apply {
-                        duration = 420L
-                        interpolator = AccelerateDecelerateInterpolator()
-                    },
-                    ObjectAnimator.ofFloat(activeCard, View.ALPHA, 0.82f, 1f).apply {
-                        duration = 420L
+                        duration = 360L
                         interpolator = AccelerateDecelerateInterpolator()
                     }
                 )
@@ -467,12 +407,12 @@ class MainActivity : Activity() {
 
     private fun setModeCardsEnabled(enabled: Boolean) {
         if (!::blacklistModeCard.isInitialized || !::whitelistModeCard.isInitialized) return
-        blacklistModeCard.isEnabled = enabled
-        whitelistModeCard.isEnabled = enabled
-        blacklistModeCard.isClickable = enabled
-        whitelistModeCard.isClickable = enabled
-        blacklistModeCard.alpha = if (enabled) 1f else 0.6f
-        whitelistModeCard.alpha = if (enabled) 1f else 0.6f
+        // Mode selection must never be disabled by subscription refresh or VPN startup.
+        listOf(blacklistModeCard, whitelistModeCard).forEach { card ->
+            card.isEnabled = true
+            card.isClickable = true
+            card.alpha = 1f
+        }
     }
 
     private fun runDiagnostics() {
@@ -769,14 +709,23 @@ class MainActivity : Activity() {
         showToast: Boolean,
         mode: SubscriptionMode = SubscriptionManager.loadMode(this)
     ) {
-        if (refreshingSubscriptions) return
+        if (refreshingSubscriptions) {
+            // Keep the most recently selected mode and refresh it after the current job.
+            pendingRefreshMode = mode
+            pendingRefreshShowToast = pendingRefreshShowToast || showToast
+            runOnUiThread {
+                if (::lastRefreshText.isInitialized) {
+                    lastRefreshText.text = "Обновление " + mode.shortTitle + " поставлено в очередь…"
+                }
+            }
+            return
+        }
+
         refreshingSubscriptions = true
         runOnUiThread {
             refreshButton.isEnabled = false
             refreshButton.alpha = 0.55f
-            setModeCardsEnabled(false)
-            sourceSummaryText.text = sourceSummary(mode)
-            lastRefreshText.text = "Обновление источников режима ${mode.shortTitle}…"
+            lastRefreshText.text = "Обновляю подписки " + mode.shortTitle + "…"
         }
 
         subscriptionExecutor.execute {
@@ -791,25 +740,29 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     refreshButton.isEnabled = !busy
                     refreshButton.alpha = if (busy) 0.55f else 1f
-                    setModeCardsEnabled(!busy)
-                    sourceSummaryText.text = sourceSummary(mode)
-                    if (result != null) {
-                        nodesText.text = "Серверов ${mode.shortTitle}: ${result.total}"
-                        lastRefreshText.text = lastRefreshSummary(mode)
-                        if (showToast) {
-                            android.widget.Toast.makeText(
-                                this, "Добавлено: ${result.added}",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    } else {
-                        lastRefreshText.text = "Не удалось обновить источники"
-                        if (showToast) {
-                            android.widget.Toast.makeText(
-                                this, "Ошибка обновления: ${errorMessage ?: "сеть недоступна"}",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
+                    updateNodeCount()
+                    lastRefreshText.text = lastRefreshSummary()
+
+                    if (result != null && showToast) {
+                        android.widget.Toast.makeText(
+                            this,
+                            "Обновлено: добавлено " + result.added,
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } else if (result == null && showToast) {
+                        android.widget.Toast.makeText(
+                            this,
+                            "Ошибка обновления: " + (errorMessage ?: "сеть недоступна"),
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+
+                    val queuedMode = pendingRefreshMode
+                    val queuedToast = pendingRefreshShowToast
+                    pendingRefreshMode = null
+                    pendingRefreshShowToast = false
+                    if (queuedMode != null && queuedMode != mode) {
+                        refreshSubscriptions(queuedToast, queuedMode)
                     }
                 }
             }
@@ -951,9 +904,9 @@ class MainActivity : Activity() {
             addUpdateListener { animator ->
                 val fraction = animator.animatedValue as Float
                 val evaluator = ArgbEvaluator()
-                val top = evaluator.evaluate(fraction, 0xFF07150F.toInt(), 0xFF1B1240.toInt()) as Int
-                val middle = evaluator.evaluate(fraction, 0xFF0D2118.toInt(), 0xFF23442E.toInt()) as Int
-                val bottom = evaluator.evaluate(fraction, 0xFF071710.toInt(), 0xFF1A3524.toInt()) as Int
+                val top = evaluator.evaluate(fraction, 0xFF0A0816.toInt(), 0xFF251A4C.toInt()) as Int
+                val middle = evaluator.evaluate(fraction, 0xFF17102D.toInt(), 0xFF29245A.toInt()) as Int
+                val bottom = evaluator.evaluate(fraction, 0xFF0D0A1C.toInt(), 0xFF321B50.toInt()) as Int
                 backgroundGradient.setColors(intArrayOf(top, middle, bottom))
             }
             start()
@@ -975,7 +928,7 @@ class MainActivity : Activity() {
         connectButton.isEnabled = true
         connectButton.isClickable = true
         connectButton.alpha = 1f
-        setModeCardsEnabled(enabled && !refreshingSubscriptions)
+        setModeCardsEnabled(true)
     }
 
     private fun requestBackgroundOperationAccess() {
@@ -1163,10 +1116,10 @@ class MainActivity : Activity() {
         elevation = dp(4).toFloat()
         background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xE5183024.toInt(), 0xD60D2018.toInt(), 0xDB142B20.toInt())
+            intArrayOf(0xE51B1730.toInt(), 0xD5151128.toInt(), 0xDB20183B.toInt())
         ).apply {
             cornerRadius = dp(23).toFloat()
-            setStroke(dp(1), 0x55D5E9FF.toInt())
+            setStroke(dp(1), 0x665B4B81.toInt())
         }
     }
 
@@ -1176,18 +1129,18 @@ class MainActivity : Activity() {
             isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF10271B.toInt())
-                setStroke(dp(2), 0xFFB6ED76.toInt())
+                setColor(0xFF17102D.toInt())
+                setStroke(dp(2), 0xFFB99BFF.toInt())
             }
             elevation = dp(10).toFloat()
         }
         val inner = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFFD7F99A.toInt(), 0xFF6CA84A.toInt(), 0xFF235A35.toInt())
+                intArrayOf(0xFFD6C3FF.toInt(), 0xFF9271E9.toInt(), 0xFF4F35A2.toInt())
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(2), 0xFFE8FFD0.toInt())
+                setStroke(dp(2), 0xFFEFE7FF.toInt())
             }
         }
         connectButtonLabel = TextView(this).apply {
@@ -1207,7 +1160,7 @@ class MainActivity : Activity() {
         )
         outer.addView(
             inner,
-            FrameLayout.LayoutParams(dp(174), dp(174), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(136), dp(136), Gravity.CENTER)
         )
         return outer
     }
@@ -1220,15 +1173,15 @@ class MainActivity : Activity() {
             setTextColor(WHITE)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xE5264932.toInt(), 0xD0132D20.toInt())
+                intArrayOf(0xE52C2050.toInt(), 0xD0191430.toInt())
             ).apply {
                 cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), 0x668CCB82.toInt())
+                setStroke(dp(1), 0x778B70D0.toInt())
             }
             isAllCaps = false
             minHeight = dp(52)
             stateListAnimator = null
-            foreground = RippleDrawable(ColorStateList.valueOf(0x447AE274), null, null)
+            foreground = RippleDrawable(ColorStateList.valueOf(0x557F6CE2), null, null)
         }
 
     private fun marginParams(bottom: Int = 0) =
@@ -1247,7 +1200,6 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         startAmbientAnimations()
-        updateKillSwitchStatus()
         if (::connectButton.isInitialized) updateConnectionAnimation()
     }
 
