@@ -83,27 +83,24 @@ object NovaBottomNavigation {
                     NovaTab.SERVERS -> ServersActivity::class.java
                     NovaTab.SETTINGS -> NetworkSettingsActivity::class.java
                 }
-                item.postDelayed({
-                    try {
-                        val intent = Intent(activity, target).addFlags(
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        )
-                        activity.startActivity(intent)
-                        activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-                    } catch (error: ActivityNotFoundException) {
-                        Toast.makeText(
-                            activity,
-                            "Экран не зарегистрирован в приложении: " + (error.message ?: target.simpleName),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } catch (error: RuntimeException) {
-                        Toast.makeText(
-                            activity,
-                            "Не удалось открыть раздел: " + (error.message ?: "ошибка запуска"),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }, 360L)
+                try {
+                    val intent = Intent(activity, target).addFlags(
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                    activity.startActivity(intent)
+                } catch (error: ActivityNotFoundException) {
+                    Toast.makeText(
+                        activity,
+                        "Экран не зарегистрирован в приложении: " + (error.message ?: target.simpleName),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (error: RuntimeException) {
+                    Toast.makeText(
+                        activity,
+                        "Не удалось открыть раздел: " + (error.message ?: "ошибка запуска"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
             NovaAnimations.attachPress(item)
             bar.addView(item)

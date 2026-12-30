@@ -90,8 +90,9 @@ class NovaRouteMapView(context: Context) : View(context) {
     private var destinationPending = false
     private var routeProgress = 0f
     private var routeAnimator: ValueAnimator? = null
-    private var zoomScale = 1f
+    private var zoomScale = 1.08f
     private var zoomAnimator: ValueAnimator? = null
+    private val europeCameraFocus = ServerGeoLocation("Европа", "EU", 50.0, 15.0)
 
     fun setConnectionState(isConnected: Boolean, isConnecting: Boolean) {
         if (connected == isConnected && connecting == isConnecting) return
@@ -146,7 +147,7 @@ class NovaRouteMapView(context: Context) : View(context) {
     }
 
     private fun updateZoom() {
-        val target = if (connected && destination != null) 2.35f else 1f
+        val target = if (connected && destination != null) 1.78f else 1.08f
         if (kotlin.math.abs(zoomScale - target) < 0.015f) return
         zoomAnimator?.cancel()
         zoomAnimator = ValueAnimator.ofFloat(zoomScale, target).apply {
@@ -232,9 +233,8 @@ class NovaRouteMapView(context: Context) : View(context) {
         val source = geometry
         try {
             executor().execute {
-                val inset = dp(5f)
-                val mapWidth = (w - inset * 2f).coerceAtLeast(1f)
-                val mapHeight = (h - dp(22f)).coerceAtLeast(1f)
+                val mapHeight = (h - dp(10f)).coerceAtLeast(1f)
+                val mapWidth = mapHeight * (360f / 165f)
                 val paths = source.mapNotNull { points ->
                     if (points.size < 3) return@mapNotNull null
                     val path = Path()
@@ -280,38 +280,33 @@ class NovaRouteMapView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
         if (!loaded && !loading && !failed) startLoading()
-        val inset = dp(5f)
         val top = dp(5f)
         val bottom = height - dp(5f)
-        val mapWidth = width - inset * 2f
-        val mapHeight = (height - dp(22f)).coerceAtLeast(1f)
-        val bounds = RectF(inset, top, width - inset, bottom)
+        val mapHeight = (bottom - top).coerceAtLeast(1f)
+        val mapWidth = mapHeight * (360f / 165f)
+        val bounds = RectF(0f, top, mapWidth, bottom)
         val save = canvas.save()
         canvas.drawRoundRect(bounds, dp(16f), dp(16f), sea)
         canvas.clipRect(bounds)
         val mapTransformSave = canvas.save()
-        val focus = destination
-        if (zoomScale > 1.001f && focus != null) {
-            val focusPoint = project(focus.latitude, focus.longitude, mapWidth, mapHeight)
-            val anchorX = inset + focusPoint.first
-            val anchorY = top + focusPoint.second
-            canvas.translate(
-                width / 2f - anchorX * zoomScale,
-                height / 2f - anchorY * zoomScale
-            )
-            canvas.scale(zoomScale, zoomScale)
-        }
+        val focus = if (connected && destination != null) destination!! else europeCameraFocus
+        val focusPoint = project(focus.latitude, focus.longitude, mapWidth, mapHeight)
+        canvas.translate(
+            width / 2f - focusPoint.first * zoomScale,
+            height / 2f - (top + focusPoint.second) * zoomScale
+        )
+        canvas.scale(zoomScale, zoomScale)
         for (lon in -180..180 step 60) {
             val p = project(0.0, lon.toDouble(), mapWidth, mapHeight)
-            canvas.drawLine(inset + p.first, top, inset + p.first, bottom, grid)
+            canvas.drawLine(p.first, top, p.first, bottom, grid)
         }
         for (lat in -60..60 step 30) {
             val p = project(lat.toDouble(), 0.0, mapWidth, mapHeight)
-            canvas.drawLine(inset, top + p.second, width - inset, top + p.second, grid)
+            canvas.drawLine(0f, top + p.second, mapWidth, top + p.second, grid)
         }
         if (countryPaths.isNotEmpty()) {
             canvas.save()
-            canvas.translate(inset, top)
+            canvas.translate(0f, top)
             countryPaths.forEach { canvas.drawPath(it, land); canvas.drawPath(it, coast) }
             canvas.restore()
         }
@@ -323,9 +318,9 @@ class NovaRouteMapView(context: Context) : View(context) {
         val a = user?.let { project(it.latitude, it.longitude, mapWidth, mapHeight) }
         val b = server?.let { project(it.latitude, it.longitude, mapWidth, mapHeight) }
         if (a != null && b != null) {
-            val sx = inset + a.first
+            val sx = a.first
             val sy = top + a.second
-            val ex = inset + b.first
+            val ex = b.first
             val ey = top + b.second
             // Draw the complete route as a curved arc, then animate a bright pulse along it.
             val routePath = Path().apply {
@@ -356,13 +351,13 @@ class NovaRouteMapView(context: Context) : View(context) {
             drawLabel(canvas, server.country.uppercase().take(18), ex, ey, bounds)
         } else {
             if (a != null) {
-                val x = inset + a.first
+                val x = a.first
                 val y = top + a.second
                 drawMarker(canvas, x, y, true)
                 drawLabel(canvas, "ВЫ", x, y, bounds)
             }
             if (b != null) {
-                val x = inset + b.first
+                val x = b.first
                 val y = top + b.second
                 drawMarker(canvas, x, y, false)
                 drawLabel(canvas, server!!.country.uppercase().take(18), x, y, bounds)
@@ -380,7 +375,7 @@ class NovaRouteMapView(context: Context) : View(context) {
             connected -> "ЗАЩИЩЁННЫЙ МАРШРУТ NOVA"
             else -> "ПРЕДПРОСМОТР МАРШРУТА ДО СЕРВЕРА"
         }
-        val captionX = ((width - caption.measureText(status)) / 2f).coerceAtLeast(inset + dp(5f))
+        val captionX = ((width - caption.measureText(status)) / 2f).coerceAtLeast(dp(5f))
         canvas.drawText(status, captionX, bottom - dp(8f), caption)
         canvas.restoreToCount(save)
     }

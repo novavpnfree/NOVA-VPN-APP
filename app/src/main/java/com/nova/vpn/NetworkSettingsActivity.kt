@@ -4,10 +4,12 @@ import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,12 +18,14 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -53,6 +57,8 @@ class NetworkSettingsActivity : Activity() {
     private var updatingKillSwitchUi = false
     private var killSwitchColorAnimator: ValueAnimator? = null
     private lateinit var themeSummary: TextView
+    private lateinit var excludedCountriesButton: Button
+    private val excludedCountries = linkedSetOf<String>()
     private lateinit var generalContent: LinearLayout
     private lateinit var connectionContent: LinearLayout
     private lateinit var settingsHeader: TextView
@@ -93,7 +99,8 @@ class NetworkSettingsActivity : Activity() {
         applySystemBars()
 
         val network = NetworkSettingsStore.load(this)
-        initialRouting = RoutingSettingsStore.load(this)
+        excludedCountries += ExcludedCountryRoutingStore.load(this)
+        initialRouting = RoutingSettingsStore.load(this).copy(excludedCountries = excludedCountries.toSet())
         initialConnectionPreferences = ConnectionPreferencesStore.load(this)
         tlsFingerprint = TlsFingerprintCatalog.normalize(initialConnectionPreferences.tlsFingerprint)
         appMode = initialRouting.appMode
@@ -153,6 +160,18 @@ class NetworkSettingsActivity : Activity() {
         connectionEntryButton = button("ОТКРЫТЬ СОЕДИНЕНИЕ  ›")
         connectionEntryCard.addView(connectionEntryButton)
         connectionEntryButton.setOnClickListener { selectSettingsTab(connection = true) }
+
+        val excludedCountriesCard = card()
+        generalContent.addView(excludedCountriesCard, margin(bottom = 13))
+        excludedCountriesCard.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 10f, ice, true))
+        excludedCountriesCard.addView(text(
+            "Трафик к IP-адресам выбранных стран пойдёт напрямую, минуя VPN.",
+            11f, muted
+        ).apply { setPadding(0, dp(7), 0, dp(9)) })
+        excludedCountriesButton = button("")
+        excludedCountriesCard.addView(excludedCountriesButton)
+        excludedCountriesButton.setOnClickListener { chooseExcludedCountries() }
+        updateExcludedCountriesButton()
 
         connectionBackButton = button("‹  НАЗАД К НАСТРОЙКАМ")
         connectionContent.addView(connectionBackButton, margin(bottom = 12))
@@ -591,9 +610,11 @@ class NetworkSettingsActivity : Activity() {
                     bypassRussianAppsEnabled = russianBypassSwitch.isChecked,
                     russianPackages = russianPackages.toSet(),
                     bypassBankingAppsEnabled = bankingBypassSwitch.isChecked,
-                    bankingPackages = bankingPackages.toSet()
+                    bankingPackages = bankingPackages.toSet(),
+                    excludedCountries = excludedCountries.toSet()
                 )
             )
+            ExcludedCountryRoutingStore.save(this, excludedCountries)
         }.onFailure {
             android.util.Log.e("NOVASettings", "Не удалось сохранить маршрутизацию", it)
         }
@@ -665,19 +686,208 @@ class NetworkSettingsActivity : Activity() {
     }
 
     private fun chooseTheme() {
-        val themes = NovaTheme.values()
-        val selectedIndex = themes.indexOf(NovaAppearance.selected(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("Тема NOVA VPN")
-            .setSingleChoiceItems(themes.map { it.title }.toTypedArray(), selectedIndex) { dialog, which ->
-                val selected = themes[which]
-                NovaAppearance.save(this, selected)
-                themeSummary.text = selected.title
+        val dialog = Dialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(20))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.panelLight, palette.panel)
+            ).apply {
+                cornerRadius = dp(27).toFloat()
+                setStroke(dp(1), palette.border)
+            }
+        }
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0x667F8292)
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        root.addView(handle, LinearLayout.LayoutParams(dp(38), dp(5)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(15)
+        })
+        root.addView(text("ТЕМА NOVA VPN", 18f, white, true))
+        root.addView(text(
+            "Выбери оформление приложения",
+            12f, muted
+        ).apply { setPadding(0, dp(5), 0, dp(13)) })
+
+        val selectedTheme = NovaAppearance.selected(this)
+        NovaTheme.values().forEach { theme ->
+            val selected = theme == selectedTheme
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(13), dp(9), dp(13), dp(9))
+                background = GradientDrawable().apply {
+                    setColor(if (selected) palette.panelLight else 0x00000000)
+                    cornerRadius = dp(15).toFloat()
+                    setStroke(dp(1), if (selected) palette.accent else palette.border)
+                }
+                isClickable = true
+                isFocusable = true
+            }
+            val swatch = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(themeAccent(theme))
+                    setStroke(dp(1), 0x66FFFFFF)
+                }
+            }
+            row.addView(swatch, LinearLayout.LayoutParams(dp(25), dp(25)).apply {
+                marginEnd = dp(12)
+            })
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            labels.addView(text(theme.title, 14f, white, true))
+            labels.addView(text(
+                when (theme) {
+                    NovaTheme.PURPLE -> "Фирменный фиолетовый"
+                    NovaTheme.DARK -> "Глубокий чёрный AMOLED"
+                    NovaTheme.LIGHT -> "Светлая палитра"
+                    NovaTheme.OCEAN -> "Холодный синий"
+                    NovaTheme.EMERALD -> "Изумрудный зелёный"
+                    NovaTheme.ROSE -> "Мягкий розовый"
+                },
+                10f, muted
+            ).apply { setPadding(0, dp(3), 0, 0) })
+            row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(text(if (selected) "✓" else "›", 18f, if (selected) palette.accent else muted, true))
+            root.addView(row, LinearLayout.LayoutParams(-1, dp(58)).apply {
+                bottomMargin = dp(6)
+            })
+            row.setOnClickListener {
+                NovaAppearance.save(this, theme)
+                themeSummary.text = theme.title
                 dialog.dismiss()
                 recreate()
             }
-            .setNegativeButton("ОТМЕНА", null)
-            .show()
+        }
+        dialog.setContentView(root)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setGravity(Gravity.BOTTOM)
+        dialog.window?.setDimAmount(0.56f)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+
+    private fun themeAccent(theme: NovaTheme): Int = when (theme) {
+        NovaTheme.PURPLE -> 0xFFB9A1FF.toInt()
+        NovaTheme.DARK -> 0xFF70D6F5.toInt()
+        NovaTheme.LIGHT -> 0xFF6552B8.toInt()
+        NovaTheme.OCEAN -> 0xFF62C8F4.toInt()
+        NovaTheme.EMERALD -> 0xFF7DE0B1.toInt()
+        NovaTheme.ROSE -> 0xFFF0A0C4.toInt()
+    }
+
+    private fun updateExcludedCountriesButton() {
+        if (!::excludedCountriesButton.isInitialized) return
+        excludedCountriesButton.text = if (excludedCountries.isEmpty()) {
+            "ВЫБРАТЬ СТРАНЫ"
+        } else {
+            "ВЫБРАНО: ${excludedCountries.size} · ИЗМЕНИТЬ"
+        }
+    }
+
+    private fun chooseExcludedCountries() {
+        val dialog = Dialog(this)
+        val selected = excludedCountries.toMutableSet()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.panelLight, palette.panel)
+            ).apply {
+                cornerRadius = dp(27).toFloat()
+                setStroke(dp(1), palette.border)
+            }
+        }
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0x667F8292)
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        root.addView(handle, LinearLayout.LayoutParams(dp(38), dp(5)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(15)
+        })
+        root.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 18f, white, true))
+        root.addView(text(
+            "Отмеченные страны будут направляться напрямую, вне VPN. Для новых правил переподключи VPN.",
+            11f, muted
+        ).apply { setPadding(0, dp(5), 0, dp(12)) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ExcludedCountryCatalog.countries.forEach { country ->
+            val check = CheckBox(this).apply {
+                text = country.title
+                textSize = 14f
+                setTextColor(white)
+                isChecked = country.code in selected
+                buttonTintList = ColorStateList.valueOf(if (isChecked) palette.success else muted)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selected.add(country.code) else selected.remove(country.code)
+                    buttonTintList = ColorStateList.valueOf(if (checked) palette.success else muted)
+                }
+            }
+            list.addView(check, LinearLayout.LayoutParams(-1, dp(46)))
+        }
+        scroll.addView(list)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        val cancelButton = button("ОТМЕНА")
+        val saveButton = button("СОХРАНИТЬ")
+        actions.addView(cancelButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+            marginEnd = dp(5)
+        })
+        actions.addView(saveButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+            marginStart = dp(5)
+        })
+        root.addView(actions)
+        cancelButton.setOnClickListener { dialog.dismiss() }
+        saveButton.setOnClickListener {
+            excludedCountries.clear()
+            excludedCountries.addAll(selected)
+            ExcludedCountryRoutingStore.save(this, excludedCountries)
+            persistSettings()
+            updateExcludedCountriesButton()
+            dialog.dismiss()
+            Toast.makeText(
+                this,
+                if (excludedCountries.isEmpty()) "Исключения стран очищены. Переподключение применит изменения."
+                else "Стран исключено из VPN: ${excludedCountries.size}. Переподключи VPN для применения.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        dialog.setContentView(root)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            minOf((resources.displayMetrics.heightPixels * 0.82f).toInt(), dp(680))
+        )
+        dialog.window?.setGravity(Gravity.BOTTOM)
+        dialog.window?.setDimAmount(0.56f)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     private fun applySystemBars() {

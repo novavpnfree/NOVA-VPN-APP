@@ -26,7 +26,6 @@ import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Switch
 import java.util.Locale
@@ -127,22 +126,17 @@ class MainActivity : Activity() {
         }
         screen.addView(shell, FrameLayout.LayoutParams(-1, -1))
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            clipToPadding = false
-        }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(5), dp(4), dp(15))
+            setPadding(dp(4), dp(2), dp(4), dp(6))
         }
-        scroll.addView(page)
-        shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        shell.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(12))
+            setPadding(dp(4), dp(1), dp(4), dp(6))
         }
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -150,10 +144,10 @@ class MainActivity : Activity() {
         }
         brand.addView(
             NovaIconView(this, NovaIconKind.SNOW, accentColor),
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
         )
         val brandText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brandText.addView(label("NOVA VPN", 25f, textColor, true).apply {
+        brandText.addView(label("NOVA VPN", 22f, textColor, true).apply {
             letterSpacing = 0.045f
         })
         brandText.addView(label("WINTER NETWORK  ·  SECURE CONNECTION", 8f, accentColor, true).apply {
@@ -170,40 +164,42 @@ class MainActivity : Activity() {
 
         page.addView(label("РЕЖИМ РАБОТЫ", 9f, mutedColor, true).apply {
             letterSpacing = 0.12f
-            setPadding(dp(2), 0, 0, dp(6))
+            setPadding(dp(2), 0, 0, dp(4))
         })
         modeSwitch = NovaModeSwitchView(this, SubscriptionManager.loadMode(this)) { selected ->
             selectMode(selected)
         }
-        page.addView(modeSwitch, LinearLayout.LayoutParams(-1, dp(60)).apply { bottomMargin = dp(12) })
+        page.addView(modeSwitch, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
 
-        val statusCard = card(panelColor).apply { setPadding(dp(15), dp(12), dp(15), dp(12)) }
+        val statusCard = card(panelColor).apply { setPadding(dp(13), dp(9), dp(13), dp(9)) }
         statusCard.addView(label("СОСТОЯНИЕ VPN", 9f, mutedColor, true).apply { letterSpacing = 0.12f })
-        stateText = label("Отключено", 20f, textColor, true).apply { setPadding(0, dp(5), 0, 0) }
+        stateText = label("Отключено", 18f, textColor, true).apply { setPadding(0, dp(5), 0, 0) }
         statusCard.addView(stateText)
-        detailText = label("Защищённый канал готов к запуску.", 12f, mutedColor).apply {
+        detailText = label("Защищённый канал готов к запуску.", 11f, mutedColor).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(3), 0, 0)
         }
         statusCard.addView(detailText)
-        page.addView(statusCard, marginParams(bottom = 10))
+        page.addView(statusCard, marginParams(bottom = 7))
 
-        locationHintText = label("ОПРЕДЕЛЯЮ ПРИБЛИЗИТЕЛЬНОЕ МЕСТО ПО IP…", 8.5f, accentColor, true).apply {
+        locationHintText = label("ОПРЕДЕЛЯЮ ПРИБЛИЗИТЕЛЬНОЕ МЕСТО ПО IP…", 8f, accentColor, true).apply {
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(dp(4), dp(3), dp(4), dp(8))
+            setPadding(dp(4), dp(2), dp(4), dp(2))
             isClickable = true
             isFocusable = true
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
             setOnClickListener { requestUserLocationGeo(force = true) }
         }
-        page.addView(locationHintText, marginParams(bottom = 5))
+        page.addView(locationHintText, LinearLayout.LayoutParams(-1, dp(23)).apply { bottomMargin = dp(4) })
 
         connectButton = createConnectControl()
-        page.addView(connectButton, LinearLayout.LayoutParams(dp(128), dp(128)).apply {
+        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(76)).apply {
+            leftMargin = dp(7)
+            rightMargin = dp(7)
             gravity = Gravity.CENTER
-            bottomMargin = dp(12)
+            bottomMargin = dp(8)
         })
         connectButton.setOnClickListener {
             animateConnectTap()
@@ -213,7 +209,7 @@ class MainActivity : Activity() {
         val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(palette.cardStart, palette.cardEnd)
@@ -228,14 +224,14 @@ class MainActivity : Activity() {
         }
         serverCard.addView(
             NovaIconView(this, NovaIconKind.SERVERS, accentColor),
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) }
+            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
         )
         val serverInfo = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
         serverInfo.addView(label("ВЫБРАННЫЙ СЕРВЕР", 9f, mutedColor, true))
-        serverText = label("Авто", 15f, textColor, true).apply {
+        serverText = label("Авто", 14f, textColor, true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(3), 0, 0)
@@ -245,34 +241,43 @@ class MainActivity : Activity() {
         serverCard.addView(serverInfo, LinearLayout.LayoutParams(0, -2, 1f))
         serverCard.setOnClickListener { openServers() }
         NovaAnimations.attachPress(serverCard)
-        page.addView(serverCard, marginParams(bottom = 9))
+        page.addView(serverCard, marginParams(bottom = 7))
 
-        val stats = card(panelColor).apply { setPadding(dp(14), dp(10), dp(14), dp(10)) }
-        nodesText = label("Серверов: 0", 14f, textColor, true)
-        stats.addView(nodesText)
-        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 10.5f, mutedColor).apply {
-            setPadding(0, dp(4), 0, 0)
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
+        val stats = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = roundedBackground(panelColor, 17)
         }
-        stats.addView(sourceSummaryText)
-        page.addView(stats, marginParams(bottom = 9))
+        nodesText = label("Серверов: 0", 13f, textColor, true)
+        stats.addView(nodesText)
+        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 9f, mutedColor).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        stats.addView(sourceSummaryText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+        page.addView(stats, marginParams(bottom = 6))
 
-        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ")
-        page.addView(refreshButton, LinearLayout.LayoutParams(-1, dp(48)).apply {
+        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ").apply {
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        page.addView(refreshButton, LinearLayout.LayoutParams(-1, dp(40)).apply {
             leftMargin = dp(4)
             rightMargin = dp(4)
-            bottomMargin = dp(8)
+            bottomMargin = dp(3)
         })
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
         page.addView(label("NOVA VPN  ·  v" + BuildConfig.VERSION_NAME, 9f, mutedColor).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(3), 0, dp(3))
+            setPadding(0, dp(2), 0, dp(2))
         })
 
         shell.addView(
             NovaBottomNavigation.create(this, NovaTab.HOME),
-            LinearLayout.LayoutParams(-1, dp(78))
+            LinearLayout.LayoutParams(-1, dp(74))
         )
         setContentView(screen)
         NovaAnimations.attachPress(refreshButton)
@@ -523,7 +528,9 @@ class MainActivity : Activity() {
                         }
                         val rawConfig = ConnectionConfigBuilder.build(
                             parsed,
-                            RoutingSettingsStore.load(this)
+                            RoutingSettingsStore.load(this).copy(
+                                excludedCountries = ExcludedCountryRoutingStore.load(this)
+                            )
                         )
                         val networkConfig = NetworkConfigTransformer.apply(
                             rawConfig,
@@ -772,7 +779,7 @@ class MainActivity : Activity() {
                 ObjectAnimator.ofFloat(connectButton, View.SCALE_X, 1f, 0.93f, 1.045f, 1f),
                 ObjectAnimator.ofFloat(connectButton, View.SCALE_Y, 1f, 0.93f, 1.045f, 1f)
             )
-            duration = 300L
+            duration = 220L
             interpolator = OvershootInterpolator(0.65f)
             start()
         }
@@ -1242,27 +1249,27 @@ class MainActivity : Activity() {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            elevation = dp(8).toFloat()
+            elevation = dp(5).toFloat()
             background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xC51C1A2B.toInt(), 0xC5080B12.toInt())
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(palette.buttonStart, palette.buttonEnd)
             ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(1), palette.accent)
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), palette.buttonStroke)
             }
             foreground = RippleDrawable(
                 ColorStateList.valueOf(palette.ripple),
                 null,
                 GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
+                    cornerRadius = dp(22).toFloat()
                     setColor(0xFFFFFFFF.toInt())
                 }
             )
         }
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(9), dp(8), dp(8))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(17), dp(8), dp(16), dp(8))
         }
         val powerRing = FrameLayout(this).apply {
             background = GradientDrawable().apply {
@@ -1270,34 +1277,48 @@ class MainActivity : Activity() {
                 setColor(0x443B3158)
                 setStroke(dp(1), palette.accent)
             }
-            elevation = dp(2).toFloat()
+            elevation = dp(1).toFloat()
         }
         powerRing.addView(
             NovaIconView(this, NovaIconKind.POWER, palette.text),
-            FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
         )
-        content.addView(powerRing, LinearLayout.LayoutParams(dp(60), dp(60)))
+        content.addView(powerRing, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            marginEnd = dp(13)
+        })
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 9.5f
-            letterSpacing = 0.025f
-            gravity = Gravity.CENTER
-            maxLines = 2
+            textSize = 15f
+            letterSpacing = 0.015f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
             setTextColor(palette.text)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(0, dp(9), 0, 0)
         }
-        content.addView(connectButtonLabel, LinearLayout.LayoutParams(-1, -2))
-        outer.addView(
-            content,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER
-            )
-        )
+        labels.addView(connectButtonLabel)
+        labels.addView(TextView(this).apply {
+            text = "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ NOVA"
+            textSize = 8.5f
+            letterSpacing = 0.07f
+            includeFontPadding = false
+            setTextColor(palette.muted)
+            setPadding(0, dp(4), 0, 0)
+        })
+        content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(TextView(this).apply {
+            text = "›"
+            textSize = 28f
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextColor(palette.text)
+        }, LinearLayout.LayoutParams(dp(25), -1))
+        outer.addView(content, FrameLayout.LayoutParams(-1, -1))
         NovaAnimations.attachPress(outer)
         return outer
     }

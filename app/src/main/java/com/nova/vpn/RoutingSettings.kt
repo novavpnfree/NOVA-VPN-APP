@@ -18,9 +18,12 @@ data class RoutingSettings(
     val russianPackages: Set<String> = emptySet(),
 
     val bypassBankingAppsEnabled: Boolean = false,
-    val bankingPackages: Set<String> = emptySet()
+    val bankingPackages: Set<String> = emptySet(),
+
+    val excludedCountries: Set<String> = emptySet()
 ) {
     val enabled: Boolean
         get() = siteEnabled || appEnabled ||
-            bypassRussianAppsEnabled || bypassBankingAppsEnabled
+            bypassRussianAppsEnabled || bypassBankingAppsEnabled ||
+            excludedCountries.isNotEmpty()
 }
