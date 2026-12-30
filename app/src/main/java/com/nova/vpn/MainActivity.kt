@@ -204,7 +204,8 @@ class MainActivity : Activity() {
         page.addView(connectButton, LinearLayout.LayoutParams(dp(128), dp(128)).apply {
             gravity = Gravity.CENTER
             bottomMargin = dp(12)
-        })        connectButton.setOnClickListener {
+        })
+        connectButton.setOnClickListener {
             animateConnectTap()
             handleConnectionButtonClick()
         }
