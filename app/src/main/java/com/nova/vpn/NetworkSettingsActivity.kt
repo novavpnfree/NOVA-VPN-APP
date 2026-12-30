@@ -63,6 +63,8 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var optimizeUnstableSwitch: Switch
     private lateinit var preferIpv6Switch: Switch
     private lateinit var tlsMaskSwitch: Switch
+    private lateinit var tlsFingerprintButton: Button
+    private var tlsFingerprint = "chrome"
     private lateinit var russianBypassSwitch: Switch
     private lateinit var bankingBypassSwitch: Switch
     private lateinit var russianAppsSummary: TextView
@@ -93,6 +95,7 @@ class NetworkSettingsActivity : Activity() {
         val network = NetworkSettingsStore.load(this)
         initialRouting = RoutingSettingsStore.load(this)
         initialConnectionPreferences = ConnectionPreferencesStore.load(this)
+        tlsFingerprint = TlsFingerprintCatalog.normalize(initialConnectionPreferences.tlsFingerprint)
         appMode = initialRouting.appMode
         siteMode = initialRouting.siteMode
         selectedPackages += initialRouting.packages
@@ -186,15 +189,18 @@ class NetworkSettingsActivity : Activity() {
             initialConnectionPreferences.preferIpv6
         )
         tlsMaskSwitch = switchRow(
-            "Маскировка TLS · uTLS Chrome",
+            "Маскировка TLS · uTLS",
             initialConnectionPreferences.tlsFingerprintMasking
         )
         connectionCard.addView(optimizeUnstableSwitch, margin(top = 3))
         connectionCard.addView(preferIpv6Switch, margin(top = 3))
         connectionCard.addView(tlsMaskSwitch, margin(top = 3))
+        tlsFingerprintButton = button("Отпечаток: " + TlsFingerprintCatalog.title(tlsFingerprint))
+        connectionCard.addView(tlsFingerprintButton, margin(top = 6))
+        tlsFingerprintButton.setOnClickListener { chooseTlsFingerprint() }
         connectionCard.addView(text(
-            "Оптимизация включает более частые TCP keep-alive. IPv6 используется при доступности сети. " +
-                "uTLS меняет отпечаток TLS ClientHello только у TLS/Reality-серверов; это не гарантирует маскировку VPN.",
+            "Можно выбрать Chrome, Firefox, Edge, Safari, 360, QQ, iOS, Android или случайный профиль. " +
+                "uTLS меняет только ClientHello для TLS-подключений и не является точной копией настоящего браузера.",
             10f, muted
         ).apply { setPadding(0, dp(8), 0, 0) })
 
@@ -563,7 +569,8 @@ class NetworkSettingsActivity : Activity() {
                     dnsServers = dnsServers,
                     optimizeUnstableNetworks = optimizeUnstableSwitch.isChecked,
                     preferIpv6 = preferIpv6Switch.isChecked,
-                    tlsFingerprintMasking = tlsMaskSwitch.isChecked
+                    tlsFingerprintMasking = tlsMaskSwitch.isChecked,
+                    tlsFingerprint = TlsFingerprintCatalog.normalize(tlsFingerprint)
                 )
             )
         }.onFailure {
@@ -614,29 +621,9 @@ class NetworkSettingsActivity : Activity() {
         }
 
         killSwitchToggle.animate().cancel()
-        killSwitchToggle.scaleX = 1f
-        killSwitchToggle.scaleY = 1f
-        killSwitchToggle.animate()
-            .scaleX(0.92f)
-            .scaleY(0.92f)
-            .setDuration(85L)
+        killSwitchToggle.alpha = 0.88f
+        killSwitchToggle.animate().alpha(1f).setDuration(220L)
             .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                killSwitchToggle.animate()
-                    .scaleX(1.07f)
-                    .scaleY(1.07f)
-                    .setDuration(145L)
-                    .setInterpolator(OvershootInterpolator(1.15f))
-                    .withEndAction {
-                        killSwitchToggle.animate()
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .setDuration(100L)
-                            .setInterpolator(DecelerateInterpolator())
-                            .start()
-                    }
-                    .start()
-            }
             .start()
     }
 
@@ -659,6 +646,22 @@ class NetworkSettingsActivity : Activity() {
             else -> "ВЫКЛЮЧЕН"
         }
         killSwitchStatusText.setTextColor(if (blocking) palette.warning else if (enabled) ice else muted)
+    }
+
+    private fun chooseTlsFingerprint() {
+        val values = TlsFingerprintCatalog.values
+        val titles = values.map { TlsFingerprintCatalog.title(it) }.toTypedArray()
+        val selectedIndex = values.indexOf(TlsFingerprintCatalog.normalize(tlsFingerprint)).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("TLS ClientHello · профиль")
+            .setSingleChoiceItems(titles, selectedIndex) { dialog, which ->
+                tlsFingerprint = values[which]
+                tlsFingerprintButton.text = "Отпечаток: " + TlsFingerprintCatalog.title(tlsFingerprint)
+                persistSettings()
+                dialog.dismiss()
+            }
+            .setNegativeButton("ОТМЕНА", null)
+            .show()
     }
 
     private fun chooseTheme() {

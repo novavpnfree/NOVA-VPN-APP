@@ -9,8 +9,34 @@ data class ConnectionPreferences(
     val dnsServers: List<String> = listOf("77.88.8.8", "77.88.8.1"),
     val optimizeUnstableNetworks: Boolean = false,
     val preferIpv6: Boolean = false,
-    val tlsFingerprintMasking: Boolean = false
+    val tlsFingerprintMasking: Boolean = false,
+    val tlsFingerprint: String = "chrome"
 )
+
+object TlsFingerprintCatalog {
+    val values = listOf(
+        "chrome", "firefox", "edge", "safari", "360", "qq",
+        "ios", "android", "random", "randomized"
+    )
+
+    private val titles = mapOf(
+        "chrome" to "Chrome",
+        "firefox" to "Firefox",
+        "edge" to "Microsoft Edge",
+        "safari" to "Safari",
+        "360" to "360 Browser",
+        "qq" to "QQ Browser",
+        "ios" to "iOS",
+        "android" to "Android",
+        "random" to "Случайный профиль",
+        "randomized" to "Случайный ClientHello"
+    )
+
+    fun normalize(value: String?): String =
+        value?.lowercase()?.takeIf { it in values } ?: "chrome"
+
+    fun title(value: String?): String = titles[normalize(value)] ?: "Chrome"
+}
 
 object ConnectionPreferencesStore {
     private const val PREFS = "nova_connection_preferences"
@@ -30,7 +56,8 @@ object ConnectionPreferencesStore {
             dnsServers = dns,
             optimizeUnstableNetworks = prefs.getBoolean("optimize_unstable", false),
             preferIpv6 = prefs.getBoolean("prefer_ipv6", false),
-            tlsFingerprintMasking = prefs.getBoolean("tls_fingerprint_masking", false)
+            tlsFingerprintMasking = prefs.getBoolean("tls_fingerprint_masking", false),
+            tlsFingerprint = TlsFingerprintCatalog.normalize(prefs.getString("tls_fingerprint", "chrome"))
         )
     }
 
@@ -42,6 +69,7 @@ object ConnectionPreferencesStore {
             .putBoolean("optimize_unstable", settings.optimizeUnstableNetworks)
             .putBoolean("prefer_ipv6", settings.preferIpv6)
             .putBoolean("tls_fingerprint_masking", settings.tlsFingerprintMasking)
+            .putString("tls_fingerprint", TlsFingerprintCatalog.normalize(settings.tlsFingerprint))
             .apply()
     }
 
@@ -107,7 +135,7 @@ object ConnectionPreferencesTransformer {
                 if (!tls.optBoolean("enabled", false)) continue
                 val utls = tls.optJSONObject("utls") ?: JSONObject()
                 utls.put("enabled", true)
-                if (utls.optString("fingerprint").isBlank()) utls.put("fingerprint", "chrome")
+                utls.put("fingerprint", TlsFingerprintCatalog.normalize(settings.tlsFingerprint))
                 tls.put("utls", utls)
             }
         }

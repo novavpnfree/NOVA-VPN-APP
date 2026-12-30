@@ -19,15 +19,15 @@ data class ServerGeoLocation(val country: String, val countryCode: String, val l
 private data class NovaGeoPoint(val longitude: Double, val latitude: Double)
 
 class NovaRouteMapView(context: Context) : View(context) {
-    private val sea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B0A12.toInt() }
+    private val sea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x220B0A12.toInt() }
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x275E5A73
+        color = 0x195E5A73
         style = Paint.Style.STROKE
         strokeWidth = dp(0.65f)
     }
-    private val land = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x714D4268 }
+    private val land = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x454D4268 }
     private val coast = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xA27B70A2.toInt()
+        color = 0x6A7B70A2.toInt()
         style = Paint.Style.STROKE
         strokeWidth = dp(0.7f)
         strokeJoin = Paint.Join.ROUND
@@ -90,12 +90,15 @@ class NovaRouteMapView(context: Context) : View(context) {
     private var destinationPending = false
     private var routeProgress = 0f
     private var routeAnimator: ValueAnimator? = null
+    private var zoomScale = 1f
+    private var zoomAnimator: ValueAnimator? = null
 
     fun setConnectionState(isConnected: Boolean, isConnecting: Boolean) {
         if (connected == isConnected && connecting == isConnecting) return
         connected = isConnected
         connecting = isConnecting
         updateRouteAnimation()
+        updateZoom()
         invalidate()
     }
     fun setUserLocation(location: ServerGeoLocation?) {
@@ -109,11 +112,15 @@ class NovaRouteMapView(context: Context) : View(context) {
         destination = location
         destinationPending = false
         updateRouteAnimation()
+        updateZoom()
         invalidate()
     }
     fun setDestinationPending() {
-        if (destinationPending) return
+        if (destinationPending && destination == null) return
+        destination = null
         destinationPending = true
+        updateRouteAnimation()
+        updateZoom()
         invalidate()
     }
 
@@ -132,6 +139,21 @@ class NovaRouteMapView(context: Context) : View(context) {
             repeatMode = ValueAnimator.RESTART
             addUpdateListener {
                 routeProgress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun updateZoom() {
+        val target = if (connected && destination != null) 2.35f else 1f
+        if (kotlin.math.abs(zoomScale - target) < 0.015f) return
+        zoomAnimator?.cancel()
+        zoomAnimator = ValueAnimator.ofFloat(zoomScale, target).apply {
+            duration = if (target > zoomScale) 920L else 620L
+            interpolator = android.view.animation.DecelerateInterpolator(1.25f)
+            addUpdateListener {
+                zoomScale = it.animatedValue as Float
                 invalidate()
             }
             start()
@@ -267,6 +289,18 @@ class NovaRouteMapView(context: Context) : View(context) {
         val save = canvas.save()
         canvas.drawRoundRect(bounds, dp(16f), dp(16f), sea)
         canvas.clipRect(bounds)
+        val mapTransformSave = canvas.save()
+        val focus = destination
+        if (zoomScale > 1.001f && focus != null) {
+            val focusPoint = project(focus.latitude, focus.longitude, mapWidth, mapHeight)
+            val anchorX = inset + focusPoint.first
+            val anchorY = top + focusPoint.second
+            canvas.translate(
+                width / 2f - anchorX * zoomScale,
+                height / 2f - anchorY * zoomScale
+            )
+            canvas.scale(zoomScale, zoomScale)
+        }
         for (lon in -180..180 step 60) {
             val p = project(0.0, lon.toDouble(), mapWidth, mapHeight)
             canvas.drawLine(inset + p.first, top, inset + p.first, bottom, grid)
@@ -335,6 +369,7 @@ class NovaRouteMapView(context: Context) : View(context) {
             }
         }
 
+        canvas.restoreToCount(mapTransformSave)
         val status = when {
             failed -> "НЕ УДАЛОСЬ ЗАГРУЗИТЬ КАРТУ"
             !loaded -> "ЗАГРУЖАЮ КАРТУ МИРА…"
@@ -383,6 +418,8 @@ class NovaRouteMapView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         routeAnimator?.cancel()
         routeAnimator = null
+        zoomAnimator?.cancel()
+        zoomAnimator = null
         worker?.shutdownNow()
         worker = null
         loading = false

@@ -114,6 +114,11 @@ class MainActivity : Activity() {
         )
 
         val screen = FrameLayout(this).apply { background = backgroundGradient }
+        routeMapView = NovaRouteMapView(this).apply {
+            alpha = 0.56f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, -1))
         screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
 
         val shell = LinearLayout(this).apply {
@@ -184,32 +189,22 @@ class MainActivity : Activity() {
         statusCard.addView(detailText)
         page.addView(statusCard, marginParams(bottom = 10))
 
-        val mapPanel = card(panelColor).apply { setPadding(dp(9), dp(9), dp(9), dp(8)) }
-        mapPanel.addView(label("МАРШРУТ ПОДКЛЮЧЕНИЯ", 10f, textColor, true).apply {
-            letterSpacing = 0.08f
-            setPadding(dp(3), dp(1), dp(3), dp(5))
-        })
-        routeMapView = NovaRouteMapView(this)
-        mapPanel.addView(routeMapView, LinearLayout.LayoutParams(-1, dp(210)))
-        locationHintText = label("ГЕОЛОКАЦИЯ НЕ ВКЛЮЧЕНА · НАЖМИ, ЧТОБЫ ПОКАЗАТЬ ТВОЁ МЕСТО", 9f, accentColor, true).apply {
+        locationHintText = label("ОПРЕДЕЛЯЮ ПРИБЛИЗИТЕЛЬНОЕ МЕСТО ПО IP…", 8.5f, accentColor, true).apply {
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(dp(4), dp(7), dp(4), dp(2))
+            setPadding(dp(4), dp(3), dp(4), dp(8))
             isClickable = true
             isFocusable = true
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
             setOnClickListener { requestUserLocationGeo(force = true) }
         }
-        mapPanel.addView(locationHintText)
-        page.addView(mapPanel, marginParams(bottom = 11))
+        page.addView(locationHintText, marginParams(bottom = 5))
 
         connectButton = createConnectControl()
-        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(80)).apply {
-            leftMargin = dp(10)
-            rightMargin = dp(10)
-            bottomMargin = dp(11)
-        })
-        connectButton.setOnClickListener {
+        page.addView(connectButton, LinearLayout.LayoutParams(dp(128), dp(128)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(12)
+        })        connectButton.setOnClickListener {
             animateConnectTap()
             handleConnectionButtonClick()
         }
@@ -1246,67 +1241,54 @@ class MainActivity : Activity() {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            elevation = dp(7).toFloat()
+            elevation = dp(8).toFloat()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xD2262036.toInt(), 0xE00B0A12.toInt())
+                intArrayOf(0xC51C1A2B.toInt(), 0xC5080B12.toInt())
             ).apply {
-                cornerRadius = dp(25).toFloat()
-                setStroke(dp(1), 0xB28F79D8.toInt())
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), palette.accent)
             }
-            foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
+            foreground = RippleDrawable(
+                ColorStateList.valueOf(palette.ripple),
+                null,
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFFFFFFFF.toInt())
+                }
+            )
         }
-
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(15), dp(8), dp(17), dp(8))
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(9), dp(8), dp(8))
         }
-
         val powerRing = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xB8211A32.toInt())
-                setStroke(dp(1), 0xA99E8BEA.toInt())
+                setColor(0x443B3158)
+                setStroke(dp(1), palette.accent)
             }
             elevation = dp(2).toFloat()
         }
         powerRing.addView(
-            NovaIconView(this, NovaIconKind.POWER, 0xFFF0EAFF.toInt()),
-            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+            NovaIconView(this, NovaIconKind.POWER, palette.text),
+            FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
         )
-        content.addView(
-            powerRing,
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) }
-        )
-
-        val textColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        content.addView(powerRing, LinearLayout.LayoutParams(dp(60), dp(60)))
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 15.5f
-            letterSpacing = 0.015f
-            gravity = Gravity.START
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            includeFontPadding = false
-            setTextColor(0xFFFFFFFF.toInt())
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        textColumn.addView(connectButtonLabel)
-        textColumn.addView(TextView(this).apply {
-            text = "ЗАПУСТИТЬ ЗАЩИЩЁННЫЙ КАНАЛ"
-            textSize = 9f
+            textSize = 9.5f
             letterSpacing = 0.025f
-            maxLines = 1
+            gravity = Gravity.CENTER
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
-            setTextColor(0xFFBDB4D0.toInt())
-            setPadding(0, dp(4), 0, 0)
-        })
-        content.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+            setTextColor(palette.text)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(0, dp(9), 0, 0)
+        }
+        content.addView(connectButtonLabel, LinearLayout.LayoutParams(-1, -2))
         outer.addView(
             content,
             FrameLayout.LayoutParams(

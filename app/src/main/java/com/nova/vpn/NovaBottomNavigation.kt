@@ -28,7 +28,6 @@ object NovaBottomNavigation {
         }
         val items = listOf(
             Triple(NovaTab.HOME, NovaIconKind.HOME, "Главная"),
-            Triple(NovaTab.SERVERS, NovaIconKind.SERVERS, "Серверы"),
             Triple(NovaTab.SETTINGS, NovaIconKind.SETTINGS, "Настройки")
         )
         items.forEach { (tab, iconKind, title) ->
@@ -84,29 +83,27 @@ object NovaBottomNavigation {
                     NovaTab.SERVERS -> ServersActivity::class.java
                     NovaTab.SETTINGS -> NetworkSettingsActivity::class.java
                 }
-                try {
-                    val intent = Intent(activity, target).addFlags(
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    )
-                    activity.startActivity(intent)
-                    activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-                    item.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90L)
-                        .withEndAction {
-                            item.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
-                        }.start()
-                } catch (error: ActivityNotFoundException) {
-                    Toast.makeText(
-                        activity,
-                        "Экран не зарегистрирован в приложении: " + (error.message ?: target.simpleName),
-                        Toast.LENGTH_LONG
-                    ).show()
-                } catch (error: RuntimeException) {
-                    Toast.makeText(
-                        activity,
-                        "Не удалось открыть раздел: " + (error.message ?: "ошибка запуска"),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+                item.postDelayed({
+                    try {
+                        val intent = Intent(activity, target).addFlags(
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                        activity.startActivity(intent)
+                        activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                    } catch (error: ActivityNotFoundException) {
+                        Toast.makeText(
+                            activity,
+                            "Экран не зарегистрирован в приложении: " + (error.message ?: target.simpleName),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } catch (error: RuntimeException) {
+                        Toast.makeText(
+                            activity,
+                            "Не удалось открыть раздел: " + (error.message ?: "ошибка запуска"),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }, 360L)
             }
             NovaAnimations.attachPress(item)
             bar.addView(item)
@@ -116,37 +113,32 @@ object NovaBottomNavigation {
 
     private fun animateTabIcon(icon: NovaIconView, tab: NovaTab) {
         icon.animate().cancel()
+        icon.alpha = 1f
+        icon.scaleX = 1f
+        icon.scaleY = 1f
+        icon.rotation = 0f
         when (tab) {
             NovaTab.HOME -> icon.animate()
-                .rotationBy(360f)
-                .scaleX(1.18f).scaleY(1.18f)
-                .setDuration(380L)
-                .setInterpolator(android.view.animation.OvershootInterpolator(0.8f))
+                .scaleX(1.12f).scaleY(1.12f)
+                .setDuration(430L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
                 .withEndAction {
-                    icon.animate().scaleX(1f).scaleY(1f).setDuration(150L).start()
+                    icon.animate().scaleX(1f).scaleY(1f).setDuration(220L).start()
                 }
                 .start()
             NovaTab.SETTINGS -> icon.animate()
-                .rotationBy(360f)
+                .rotationBy(55f)
                 .setDuration(520L)
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .start()
-            NovaTab.SERVERS -> icon.animate()
-                .rotationY(360f)
-                .translationY(-dpForIcon(icon, 3))
-                .setDuration(260L)
-                .setInterpolator(android.view.animation.OvershootInterpolator(1.05f))
                 .withEndAction {
-                    icon.animate().rotationY(0f).translationY(0f).setDuration(170L).start()
+                    icon.animate().rotation(0f).setDuration(240L).start()
                 }
                 .start()
+            NovaTab.SERVERS -> icon.animate().alpha(1f).setDuration(430L).start()
         }
     }
 
-    private fun dpForIcon(icon: View, value: Int): Float =
-        value * icon.resources.displayMetrics.density
-
-    private fun dp(activity: Activity, value: Int): Int =
+        private fun dp(activity: Activity, value: Int): Int =
         (value * activity.resources.displayMetrics.density).toInt()
 }
 
@@ -154,35 +146,23 @@ object NovaAnimations {
     fun attachSwitch(view: android.widget.Switch, offColor: Int, onColor: Int) {
         var colorAnimator: android.animation.ValueAnimator? = null
 
-        fun tint(enabled: Boolean, animate: Boolean) {
+        fun tint(enabled: Boolean) {
             colorAnimator?.cancel()
             val targetColor = if (enabled) onColor else offColor
-            if (!animate) {
-                view.thumbTintList = android.content.res.ColorStateList.valueOf(targetColor)
-                view.trackTintList = android.content.res.ColorStateList.valueOf(
-                    android.graphics.Color.argb(
-                        115,
-                        android.graphics.Color.red(targetColor),
-                        android.graphics.Color.green(targetColor),
-                        android.graphics.Color.blue(targetColor)
-                    )
-                )
-                return
-            }
-            val current = view.thumbTintList?.defaultColor ?: offColor
+            val currentColor = view.thumbTintList?.defaultColor ?: offColor
             colorAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 230L
-                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+                duration = 180L
+                interpolator = android.view.animation.DecelerateInterpolator()
                 addUpdateListener { animator ->
                     val color = android.animation.ArgbEvaluator().evaluate(
                         animator.animatedValue as Float,
-                        current,
+                        currentColor,
                         targetColor
                     ) as Int
                     view.thumbTintList = android.content.res.ColorStateList.valueOf(color)
                     view.trackTintList = android.content.res.ColorStateList.valueOf(
                         android.graphics.Color.argb(
-                            115,
+                            105,
                             android.graphics.Color.red(color),
                             android.graphics.Color.green(color),
                             android.graphics.Color.blue(color)
@@ -193,34 +173,21 @@ object NovaAnimations {
             }
         }
 
-        tint(view.isChecked, animate = false)
+        view.thumbTintList = android.content.res.ColorStateList.valueOf(
+            if (view.isChecked) onColor else offColor
+        )
         view.setOnTouchListener { target, event ->
-            when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    target.animate().cancel()
-                    target.animate().scaleX(0.94f).scaleY(0.94f).setDuration(75L).start()
-                }
-                android.view.MotionEvent.ACTION_UP -> {
-                    target.postDelayed({
-                        tint(view.isChecked, animate = true)
-                        target.animate().cancel()
-                        target.animate().scaleX(1.08f).scaleY(1.08f).setDuration(140L)
-                            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
-                            .withEndAction {
-                                target.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-                            }
-                            .start()
-                    }, 35L)
-                }
-                android.view.MotionEvent.ACTION_CANCEL -> {
-                    target.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
-                }
+            // Do not shrink the thumb or consume the tap; native Switch handles the gesture.
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                target.postDelayed({
+                    if (target.isAttachedToWindow) tint(view.isChecked)
+                }, 70L)
             }
             false
         }
     }
 
-    fun attachPress(view: View) {
+        fun attachPress(view: View) {
         view.setOnTouchListener { target, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {

@@ -82,6 +82,7 @@ object AppPickerDialog {
             setPadding(0, dp(2), 0, dp(7))
         }
         root.addView(selectedText)
+        var saveButton: TextView? = null
 
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(activity).apply {
@@ -169,6 +170,7 @@ object AppPickerDialog {
                         15
                     )
                     selectedText.text = "ВЫБРАНО: ${selected.size} · НАЙДЕНО: ${filtered.size}"
+                    saveButton?.text = "СОХРАНИТЬ · ${selected.size}"
                     row.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     row.animate().cancel()
                     row.animate().scaleX(0.985f).scaleY(0.985f).setDuration(70L)
@@ -217,6 +219,7 @@ object AppPickerDialog {
             isClickable = true
             setPadding(dp(18), dp(13), dp(18), dp(13))
         }
+        saveButton = save
         actions.addView(cancel, LinearLayout.LayoutParams(0, dp(46), 1f))
         actions.addView(save, LinearLayout.LayoutParams(0, dp(46), 1.4f))
         root.addView(actions)
