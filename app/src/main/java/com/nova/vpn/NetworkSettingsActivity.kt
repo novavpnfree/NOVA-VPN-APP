@@ -411,6 +411,11 @@ class NetworkSettingsActivity : Activity() {
         selectSettingsTab(connection = false)
         attachAutoSave()
         uiReady = true
+        if ((initialRouting.bypassRussianAppsEnabled && initialRouting.russianPackages.isEmpty()) ||
+            (initialRouting.bypassBankingAppsEnabled && initialRouting.bankingPackages.isEmpty())
+        ) {
+            persistSettings()
+        }
         updateBackgroundStatus()
         updateSubscriptionSummary()
         updateBypassSummaries()

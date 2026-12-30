@@ -1208,6 +1208,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateLocationHint(message: String) {
+        if (::locationHintText.isInitialized) locationHintText.text = message
+    }
+
     private val statusTicker = object : Runnable {
         override fun run() {
             updateStatus()
