@@ -6,6 +6,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class NovaIconKind { HOME, SERVERS, SETTINGS, POWER, SNOW, PING, SHIELD, ARROW }
 
@@ -18,18 +20,20 @@ class NovaIconView(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(2.0f)
+        strokeWidth = 2f
         color = tint
     }
     private var iconTint: Int = tint
-    private var activeStyle: Boolean = false
+    private var activeStyle = false
 
     fun setActiveState(value: Boolean) {
+        if (activeStyle == value) return
         activeStyle = value
         invalidate()
     }
 
     fun setTint(color: Int) {
+        if (iconTint == color) return
         iconTint = color
         paint.color = color
         invalidate()
@@ -39,13 +43,17 @@ class NovaIconView(
         super.onDraw(canvas)
         val side = minOf(width, height).toFloat()
         if (side <= 0f) return
-        val scale = side / dp(32f)
+
+        // Icon paths use a 32-unit grid. The View dimensions are already pixels.
+        // Dividing by dp(32) shrank every icon on high-density phones.
+        val scale = side / 32f
         val save = canvas.save()
         canvas.translate((width - side) / 2f, (height - side) / 2f)
         canvas.scale(scale, scale)
         paint.color = iconTint
         paint.strokeWidth = if (activeStyle) 2.15f else 1.9f
         paint.style = Paint.Style.STROKE
+
         when (kind) {
             NovaIconKind.HOME -> drawHome(canvas)
             NovaIconKind.SERVERS -> drawServers(canvas)
@@ -60,46 +68,47 @@ class NovaIconView(
     }
 
     private fun drawHome(canvas: Canvas) {
-        val path = Path().apply {
-            moveTo(5f, 14f); lineTo(16f, 5f); lineTo(27f, 14f)
-            moveTo(8f, 12f); lineTo(8f, 27f); lineTo(14f, 27f)
-            lineTo(14f, 19f); lineTo(18f, 19f); lineTo(18f, 27f)
-            lineTo(24f, 27f); lineTo(24f, 12f)
+        val roof = Path().apply {
+            moveTo(4.5f, 14.5f)
+            lineTo(16f, 5f)
+            lineTo(27.5f, 14.5f)
         }
-        canvas.drawPath(path, paint)
+        val body = Path().apply {
+            moveTo(8f, 13f)
+            lineTo(8f, 27f)
+            lineTo(14f, 27f)
+            lineTo(14f, 19f)
+            lineTo(18f, 19f)
+            lineTo(18f, 27f)
+            lineTo(24f, 27f)
+            lineTo(24f, 13f)
+        }
+        canvas.drawPath(roof, paint)
+        canvas.drawPath(body, paint)
     }
 
     private fun drawServers(canvas: Canvas) {
-        canvas.drawCircle(16f, 16f, 12f, paint)
-        val oval = RectF(10f, 4f, 22f, 28f)
-        canvas.drawOval(oval, paint)
-        canvas.drawLine(5f, 16f, 27f, 16f, paint)
-        val top = Path().apply { moveTo(7f, 10f); quadTo(16f, 15f, 25f, 10f) }
-        val bottom = Path().apply { moveTo(7f, 22f); quadTo(16f, 17f, 25f, 22f) }
-        canvas.drawPath(top, paint)
-        canvas.drawPath(bottom, paint)
+        canvas.drawRoundRect(RectF(5f, 5.5f, 27f, 14f), 2.5f, 2.5f, paint)
+        canvas.drawRoundRect(RectF(5f, 18f, 27f, 26.5f), 2.5f, 2.5f, paint)
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(16f, 4f, 1.5f, paint)
-        canvas.drawCircle(28f, 16f, 1.5f, paint)
-        canvas.drawCircle(16f, 28f, 1.5f, paint)
-        canvas.drawCircle(4f, 16f, 1.5f, paint)
+        canvas.drawCircle(9f, 9.75f, 1.15f, paint)
+        canvas.drawCircle(9f, 22.25f, 1.15f, paint)
         paint.style = Paint.Style.STROKE
+        canvas.drawLine(13f, 9.75f, 23.5f, 9.75f, paint)
+        canvas.drawLine(13f, 22.25f, 23.5f, 22.25f, paint)
     }
 
     private fun drawSettings(canvas: Canvas) {
-        val points = Path()
-        val cx = 16f
-        val cy = 16f
-        for (i in 0 until 24) {
-            val angle = Math.toRadians(i * 15.0)
-            val radius = if (i % 3 == 0 || i % 3 == 1) 12f else 9f
-            val x = cx + kotlin.math.cos(angle).toFloat() * radius
-            val y = cy + kotlin.math.sin(angle).toFloat() * radius
-            if (i == 0) points.moveTo(x, y) else points.lineTo(x, y)
+        canvas.drawCircle(16f, 16f, 9f, paint)
+        for (angle in 0 until 360 step 45) {
+            val radians = Math.toRadians(angle.toDouble())
+            val x1 = 16f + cos(radians).toFloat() * 10.5f
+            val y1 = 16f + sin(radians).toFloat() * 10.5f
+            val x2 = 16f + cos(radians).toFloat() * 13f
+            val y2 = 16f + sin(radians).toFloat() * 13f
+            canvas.drawLine(x1, y1, x2, y2, paint)
         }
-        points.close()
-        canvas.drawPath(points, paint)
-        canvas.drawCircle(cx, cy, 4f, paint)
+        canvas.drawCircle(16f, 16f, 3.3f, paint)
     }
 
     private fun drawPower(canvas: Canvas) {
@@ -108,41 +117,51 @@ class NovaIconView(
     }
 
     private fun drawSnow(canvas: Canvas) {
-        for (angle in 0 until 6) {
-            val radians = Math.toRadians(angle * 60.0)
-            val x = kotlin.math.cos(radians).toFloat()
-            val y = kotlin.math.sin(radians).toFloat()
-            canvas.drawLine(16f, 16f, 16f + x * 12f, 16f + y * 12f, paint)
-            val bx = 16f + x * 9f
-            val by = 16f + y * 9f
+        for (arm in 0 until 6) {
+            val angle = Math.toRadians(arm * 60.0)
+            val dx = cos(angle).toFloat()
+            val dy = sin(angle).toFloat()
+            canvas.drawLine(16f, 16f, 16f + dx * 12f, 16f + dy * 12f, paint)
+            val branchX = 16f + dx * 8.5f
+            val branchY = 16f + dy * 8.5f
             for (side in listOf(-1f, 1f)) {
-                val branch = radians + side * Math.toRadians(45.0)
+                val branch = angle + side * Math.toRadians(45.0)
                 canvas.drawLine(
-                    bx, by,
-                    bx - kotlin.math.cos(branch).toFloat() * 4f,
-                    by - kotlin.math.sin(branch).toFloat() * 4f,
+                    branchX, branchY,
+                    branchX - cos(branch).toFloat() * 3.4f,
+                    branchY - sin(branch).toFloat() * 3.4f,
                     paint
                 )
             }
         }
-        canvas.drawCircle(16f, 16f, 2f, paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawCircle(16f, 16f, 1.8f, paint)
+        paint.style = Paint.Style.STROKE
     }
 
     private fun drawPing(canvas: Canvas) {
-        canvas.drawCircle(16f, 16f, 10f, paint)
-        canvas.drawArc(RectF(7f, 7f, 25f, 25f), 205f, 130f, false, paint)
-        canvas.drawCircle(16f, 16f, 2.3f, paint)
-        canvas.drawLine(16f, 16f, 23f, 10f, paint)
+        canvas.drawCircle(16f, 16f, 2f, paint)
+        canvas.drawArc(RectF(8f, 8f, 24f, 24f), 220f, 280f, false, paint)
+        canvas.drawArc(RectF(4f, 4f, 28f, 28f), 220f, 280f, false, paint)
+        canvas.drawLine(16f, 16f, 24f, 8.5f, paint)
     }
 
     private fun drawShield(canvas: Canvas) {
         val path = Path().apply {
-            moveTo(16f, 3f); lineTo(26f, 7f); lineTo(25f, 17f)
-            quadTo(24f, 24f, 16f, 29f); quadTo(8f, 24f, 7f, 17f)
-            lineTo(6f, 7f); close()
+            moveTo(16f, 3f)
+            lineTo(26f, 7f)
+            lineTo(25f, 17f)
+            quadTo(24f, 24f, 16f, 29f)
+            quadTo(8f, 24f, 7f, 17f)
+            lineTo(6f, 7f)
+            close()
         }
         canvas.drawPath(path, paint)
-        val check = Path().apply { moveTo(11f, 16f); lineTo(14.5f, 19.5f); lineTo(21f, 12.5f) }
+        val check = Path().apply {
+            moveTo(11f, 16f)
+            lineTo(14.5f, 19.5f)
+            lineTo(21f, 12.5f)
+        }
         canvas.drawPath(check, paint)
     }
 
@@ -151,6 +170,4 @@ class NovaIconView(
         canvas.drawLine(18f, 8f, 26f, 16f, paint)
         canvas.drawLine(18f, 24f, 26f, 16f, paint)
     }
-
-    private fun dp(value: Float): Float = value * resources.displayMetrics.density
 }

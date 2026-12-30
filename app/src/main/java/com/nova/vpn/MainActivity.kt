@@ -59,6 +59,8 @@ class MainActivity : Activity() {
     private var connectionSnapshotRequestId = 0L
     private var serverScreenOpening = false
     private var geoLookupConnectionId: String? = null
+    private var geoLookupInProgressId: String? = null
+    private var geoLookupRetryAfterMs = 0L
     private var deviceLocationManager: LocationManager? = null
     private var deviceLocationListener: LocationListener? = null
     private var locationCancellationSignal: CancellationSignal? = null
@@ -93,7 +95,6 @@ class MainActivity : Activity() {
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
         private const val USER_LOCATION_PERMISSION_REQUEST = 703
-        private const val MAX_AUTOPICK_CANDIDATES = 1_200
         private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
     }
@@ -346,6 +347,8 @@ class MainActivity : Activity() {
         SubscriptionManager.saveMode(this, mode)
         modeSwitch.setSelectedMode(mode, animated = true)
         geoLookupConnectionId = null
+        geoLookupInProgressId = null
+        geoLookupRetryAfterMs = 0L
         updateNodeCount(force = true)
         setDetails(
             if (busy || previousState == VpnConnectionState.CONNECTED ||
@@ -581,25 +584,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> {
-        if (candidates.size <= MAX_AUTOPICK_CANDIDATES) return candidates
-
-        // Sample evenly so recently added feeds are represented, but always retain
-        // the user's explicitly selected server even when it falls outside the sample.
-        val sampled = LinkedHashMap<String, SavedConnection>()
-        for (index in 0 until MAX_AUTOPICK_CANDIDATES) {
-            val position = (((index + 0.5) * candidates.size) / MAX_AUTOPICK_CANDIDATES)
-                .toInt()
-                .coerceIn(0, candidates.lastIndex)
-            val candidate = candidates[position]
-            sampled.putIfAbsent(candidate.id, candidate)
-        }
-        val selectedServer = ConnectionStore.selectedId(this)
-            ?.let { id -> candidates.firstOrNull { it.id == id } }
-        if (selectedServer == null) return sampled.values.toList()
-        sampled.putIfAbsent(selectedServer.id, selectedServer)
-        return listOf(selectedServer) + sampled.values.filterNot { it.id == selectedServer.id }
-    }
+    private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> = candidates
 
     private fun waitForVpnState(timeoutMs: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
@@ -968,36 +953,57 @@ class MainActivity : Activity() {
         val connecting = selectingAutomatically ||
             state == VpnConnectionState.CONNECTING ||
             state == VpnConnectionState.VERIFYING
+
         routeMapView.setConnectionState(connected, connecting)
         routeMapView.setUserLocation(userLocationGeo)
 
-        val id = if (connected) VpnStatus.activeConnectionId.value ?: ConnectionStore.selectedId(this)
-        else ConnectionStore.selectedId(this)
+        val id = if (connected) {
+            VpnStatus.activeConnectionId.value ?: ConnectionStore.selectedId(this)
+        } else {
+            ConnectionStore.selectedId(this)
+        }
         if (id.isNullOrBlank()) {
             geoLookupConnectionId = null
+            geoLookupInProgressId = null
+            geoLookupRetryAfterMs = 0L
             routeMapView.setDestination(null)
             return
         }
-        if (geoLookupConnectionId == id) return
+
+        val now = System.currentTimeMillis()
+        if (geoLookupInProgressId == id) return
+        if (geoLookupConnectionId == id && now < geoLookupRetryAfterMs) return
+
         val saved = connectionSnapshotById[id]
         if (saved == null) {
             routeMapView.setDestinationPending()
             return
         }
 
-        geoLookupConnectionId = id
+        geoLookupInProgressId = id
         routeMapView.setDestinationPending()
         geoExecutor.execute {
             val profile = runCatching { ConnectionProfileParser.parse(saved.link) }.getOrNull()
-            val resolved = profile?.let { ServerLocationLookup.lookup(applicationContext, it.host) }
-                ?: ServerLocationLookup.knownFromLabel(saved.name)
+            val resolved = ServerLocationLookup.knownFromLabel(saved.name)
+                ?: profile?.let { ServerLocationLookup.lookup(applicationContext, it.host) }
+
             runOnUiThread {
-                if (!isFinishing && !isDestroyed &&
-                    (VpnStatus.activeConnectionId.value == id || ConnectionStore.selectedId(this) == id) &&
-                    ::routeMapView.isInitialized
-                ) {
-                    routeMapView.setDestination(resolved)
-                    if (resolved == null) updateLocationHint("НЕ УДАЛОСЬ ОПРЕДЕЛИТЬ СТРАНУ СЕРВЕРА")
+                if (geoLookupInProgressId == id) geoLookupInProgressId = null
+                if (isFinishing || isDestroyed ||
+                    (VpnStatus.activeConnectionId.value != id && ConnectionStore.selectedId(this) != id) ||
+                    !::routeMapView.isInitialized
+                ) return@runOnUiThread
+
+                if (resolved != null) {
+                    geoLookupConnectionId = id
+                    geoLookupRetryAfterMs = Long.MAX_VALUE
+                } else {
+                    geoLookupConnectionId = id
+                    geoLookupRetryAfterMs = System.currentTimeMillis() + 45_000L
+                }
+                routeMapView.setDestination(resolved)
+                if (resolved == null) {
+                    updateLocationHint("НЕ УДАЛОСЬ ОПРЕДЕЛИТЬ СТРАНУ СЕРВЕРА · ПОВТОРЮ ПОЗЖЕ")
                 }
             }
         }

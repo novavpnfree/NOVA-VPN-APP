@@ -80,7 +80,7 @@ object ConnectionStore {
     @Synchronized
     fun addImportedBatch(context: Context, imports: List<ImportedConnectionInput>): Int {
         if (imports.isEmpty()) return 0
-        val current = loadAll(context).takeLast(6000)
+        val current = loadAll(context)
         val known = HashSet<String>(current.size + imports.size)
         current.forEach { known.add(fingerprint(it.link, sourceScope(it.source))) }
         val additions = ArrayList<SavedConnection>()
@@ -95,7 +95,7 @@ object ConnectionStore {
                 source = input.source
             )
         }
-        if (additions.isNotEmpty()) save(context, (current + additions).takeLast(6000))
+        if (additions.isNotEmpty()) save(context, current + additions)
         return additions.size
     }
 
@@ -128,7 +128,7 @@ object ConnectionStore {
 
     private fun save(context: Context, items: List<SavedConnection>) {
         val json = JSONArray()
-        items.takeLast(6000).forEach { item ->
+        items.forEach { item ->
             json.put(
                 JSONObject()
                     .put("id", item.id)

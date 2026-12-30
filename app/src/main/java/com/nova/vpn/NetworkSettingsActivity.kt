@@ -1,8 +1,11 @@
 package com.nova.vpn
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -13,6 +16,8 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -46,6 +51,7 @@ class NetworkSettingsActivity : Activity() {
     private lateinit var killSwitchToggle: Switch
     private lateinit var killSwitchStatusText: TextView
     private var updatingKillSwitchUi = false
+    private var killSwitchColorAnimator: ValueAnimator? = null
     private lateinit var themeSummary: TextView
     private lateinit var generalContent: LinearLayout
     private lateinit var connectionContent: LinearLayout
@@ -201,7 +207,10 @@ class NetworkSettingsActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         killSwitchToggle = Switch(this).apply {
-            isChecked = KillSwitchManager.isEnabled(this@NetworkSettingsActivity)
+            val enabledNow = KillSwitchManager.isEnabled(this@NetworkSettingsActivity)
+            isChecked = enabledNow
+            thumbTintList = ColorStateList.valueOf(if (enabledNow) palette.success else muted)
+            trackTintList = ColorStateList.valueOf(killSwitchTrackTint(if (enabledNow) palette.success else muted))
         }
         killSwitchHeader.addView(killSwitchToggle)
         killSwitchCard.addView(killSwitchHeader)
@@ -221,6 +230,7 @@ class NetworkSettingsActivity : Activity() {
                 updatingKillSwitchUi = true
                 killSwitchToggle.isChecked = true
                 updatingKillSwitchUi = false
+                animateKillSwitchToggle(true)
                 AlertDialog.Builder(this)
                     .setTitle("Выключить NOVA Kill Switch?")
                     .setMessage("Сейчас NOVA блокирует трафик. После выключения защита снимется и интернет сможет идти напрямую.")
@@ -235,6 +245,7 @@ class NetworkSettingsActivity : Activity() {
                     .show()
             } else {
                 KillSwitchManager.setEnabled(this, enabled)
+                animateKillSwitchToggle(enabled)
                 updateKillSwitchUi()
                 if (enabled) {
                     Toast.makeText(this, "NOVA Kill Switch включён.", Toast.LENGTH_SHORT).show()
@@ -602,6 +613,54 @@ class NetworkSettingsActivity : Activity() {
         }
     }
 
+    private fun killSwitchTrackTint(color: Int): Int =
+        Color.argb(125, Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun animateKillSwitchToggle(enabled: Boolean) {
+        if (!::killSwitchToggle.isInitialized) return
+
+        killSwitchColorAnimator?.cancel()
+        val from = if (enabled) muted else palette.success
+        val to = if (enabled) palette.success else muted
+        killSwitchColorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260L
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { animator ->
+                val fraction = animator.animatedValue as Float
+                val color = ArgbEvaluator().evaluate(fraction, from, to) as Int
+                killSwitchToggle.thumbTintList = ColorStateList.valueOf(color)
+                killSwitchToggle.trackTintList = ColorStateList.valueOf(killSwitchTrackTint(color))
+            }
+            start()
+        }
+
+        killSwitchToggle.animate().cancel()
+        killSwitchToggle.scaleX = 1f
+        killSwitchToggle.scaleY = 1f
+        killSwitchToggle.animate()
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .setDuration(85L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                killSwitchToggle.animate()
+                    .scaleX(1.07f)
+                    .scaleY(1.07f)
+                    .setDuration(145L)
+                    .setInterpolator(OvershootInterpolator(1.15f))
+                    .withEndAction {
+                        killSwitchToggle.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(100L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
+                    .start()
+            }
+            .start()
+    }
+
     private fun updateKillSwitchUi() {
         if (!::killSwitchStatusText.isInitialized || !::killSwitchToggle.isInitialized) return
         val enabled = KillSwitchManager.isEnabled(this)
@@ -611,6 +670,7 @@ class NetworkSettingsActivity : Activity() {
             updatingKillSwitchUi = true
             killSwitchToggle.isChecked = enabled
             updatingKillSwitchUi = false
+            animateKillSwitchToggle(enabled)
         }
         killSwitchStatusText.text = when {
             blocking -> "АКТИВЕН · трафик заблокирован"
@@ -917,6 +977,9 @@ class NetworkSettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        killSwitchColorAnimator?.cancel()
+        killSwitchColorAnimator = null
+        if (::killSwitchToggle.isInitialized) killSwitchToggle.animate().cancel()
         handler.removeCallbacks(delayedDomainSave)
         handler.removeCallbacks(delayedConnectionSave)
         super.onDestroy()

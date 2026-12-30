@@ -12,7 +12,7 @@ class ConnectionParseException(
 
 object ConnectionProfileParser {
 
-    internal const val MAX_LINK_LENGTH = 65_536
+    internal const val MAX_LINK_LENGTH = 1_048_576
 
     fun parse(
         link: String

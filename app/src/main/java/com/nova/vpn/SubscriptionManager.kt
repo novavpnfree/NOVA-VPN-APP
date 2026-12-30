@@ -3,6 +3,7 @@ package com.nova.vpn
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -42,74 +43,21 @@ data class CandidatePingResult(
 
 object SubscriptionManager {
     private const val TAG = "NOVA-Subscriptions"
-    private const val MAX_SOURCE_BYTES = 12 * 1024 * 1024
+    private const val MAX_SOURCE_BYTES = 64 * 1024 * 1024
 
     private const val MODE_KEY = "restriction_mode"
 
     val blacklistSources = listOf(
-        SubscriptionSource(
-            "ЧС · Pizduk SUB",
-            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/sub",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
-            "ЧС · Pizduk AUTO2",
-            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/suB.auto2",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
-            "ЧС · VLESSFORU",
-            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
-            "ЧС · Bunker Premium",
-            "https://hub.mos.ru/akelladejavu/bunker-premium/-/raw/main/pass_b64.txt",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
-            "ЧС · NOVA · Real",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn",
-            SubscriptionMode.BLACKLIST
-        ),
-        SubscriptionSource(
-            "ЧС · NOVA · AUTO JSON",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20AUTO%F0%9F%8E%84",
-            SubscriptionMode.BLACKLIST
-        )
+        SubscriptionSource("ЧС · VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt", SubscriptionMode.BLACKLIST),
+        SubscriptionSource("ЧС · Pizduk SUB", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/sub", SubscriptionMode.BLACKLIST),
+        SubscriptionSource("ЧС · SUB-AGGREGATOR", "https://raw.githubusercontent.com/Korol5028/sub-aggregator/main/output/xray.json#SUB-AGGREGATOR", SubscriptionMode.BLACKLIST),
+        SubscriptionSource("ЧС · Hiddify VlessKeys", "https://raw.githubusercontent.com/terik21/HiddifySubs-VlessKeys/refs/heads/main/main", SubscriptionMode.BLACKLIST)
     )
 
     val whitelistSources = listOf(
-        SubscriptionSource(
-            "БС · VLESSFORU",
-            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
-            SubscriptionMode.WHITELIST
-        ),
-        SubscriptionSource(
-            "БС · Pizduk WL",
-            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl",
-            SubscriptionMode.WHITELIST
-        ),
-        SubscriptionSource(
-            "БС · Pizduk WL AUTO2",
-            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2",
-            SubscriptionMode.WHITELIST
-        ),
-        SubscriptionSource(
-            "БС · Pozor",
-            "https://pozor.bond/sub/h4hzbsee53be",
-            SubscriptionMode.WHITELIST
-        ),
-        SubscriptionSource(
-            "БС · NOVA · BS",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs",
-            SubscriptionMode.WHITELIST
-        ),
-        SubscriptionSource(
-            "БС · NOVA · BS AUTO JSON",
-            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20BS%20AUTO%F0%9F%8E%84",
-            SubscriptionMode.WHITELIST
-        )
+        SubscriptionSource("БС · Zloy whitelist", "https://whitelist-free-zloy201107.apruxdomain.online/mix.txt", SubscriptionMode.WHITELIST),
+        SubscriptionSource("БС · Pizduk WL", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl", SubscriptionMode.WHITELIST),
+        SubscriptionSource("БС · VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt", SubscriptionMode.WHITELIST)
     )
 
     val allSources: List<SubscriptionSource> = blacklistSources + whitelistSources
@@ -149,7 +97,7 @@ object SubscriptionManager {
                 selectedSources.map { source ->
                     Callable { DownloadedSource(source, decodeAndExtract(download(source.url))) }
                 },
-                18,
+                45,
                 TimeUnit.SECONDS
             )
         } finally {
@@ -159,7 +107,7 @@ object SubscriptionManager {
         var checked = 0
         var errors = 0
         val failed = mutableListOf<String>()
-        val imports = ArrayList<ImportedConnectionInput>(8000)
+        val imports = ArrayList<ImportedConnectionInput>()
 
         for (index in selectedSources.indices) {
             val future = futures[index]
@@ -174,7 +122,6 @@ object SubscriptionManager {
             }
             checked++
             for (link in downloaded.links) {
-                if (imports.size >= 8000) break
                 try {
                     val profile = ConnectionProfileParser.parse(link)
                     if (isLocalEndpoint(profile.host)) {
@@ -214,8 +161,8 @@ object SubscriptionManager {
     private fun download(url: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 5_000
-            readTimeout = 7_000
+            connectTimeout = 10_000
+            readTimeout = 20_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "NOVA-VPN-Android/0.1")
             setRequestProperty("Accept", "text/plain,*/*")
@@ -269,11 +216,21 @@ object SubscriptionManager {
      * Convert supported VLESS outbounds to the URI format already used by the importer.
      */
     private fun extractV2RayVlessProfiles(raw: String): List<String> = runCatching {
-        val root = JSONObject(raw)
-        val outbounds = root.optJSONArray("outbounds") ?: return@runCatching emptyList()
-        val links = LinkedHashSet<String>()
+        val trimmed = raw.trimStart()
+        val roots: List<JSONObject> = when {
+            trimmed.startsWith("[") -> {
+                val array = JSONArray(raw)
+                (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            }
+            trimmed.startsWith("{") -> listOf(JSONObject(raw))
+            else -> emptyList()
+        }
+        if (roots.isEmpty()) return@runCatching emptyList()
 
-        for (outboundIndex in 0 until outbounds.length()) {
+        val links = LinkedHashMap<String, String>()
+        for (root in roots) {
+            val outbounds = root.optJSONArray("outbounds") ?: continue
+            for (outboundIndex in 0 until outbounds.length()) {
             val outbound = outbounds.optJSONObject(outboundIndex) ?: continue
             if (!outbound.optString("protocol").equals("vless", ignoreCase = true)) continue
 
@@ -376,11 +333,13 @@ object SubscriptionManager {
                     }
                     val tag = outbound.optString("tag").takeIf { it.isNotBlank() && it != "null" }
                         ?: "NOVA AUTO · $address"
-                    links += "vless://$uuid@$safeAddress:$port?$query#${encodeUriValue(tag)}"
+                    val fullLink = "vless://$uuid@$safeAddress:$port?$query#${encodeUriValue(tag)}"
+                    links.putIfAbsent(fullLink.substringBefore('#'), fullLink)
                 }
             }
         }
-        links.take(5000)
+        }
+        links.values.toList()
     }.getOrDefault(emptyList())
 
     private fun encodeUriValue(value: String): String =
@@ -391,9 +350,7 @@ object SubscriptionManager {
         return text.lineSequence()
             .map { it.trim().trim('"', '\'', ',', ';') }
             .filter { line -> allowed.any { line.startsWith(it, ignoreCase = true) } }
-            .map { it.take(65_536) }
             .distinct()
-            .take(5000)
             .toList()
     }
 

@@ -31,13 +31,13 @@ class NovaRouteMapView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val routeGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x5C9676F2
+        color = 0x6654E7A3
         style = Paint.Style.STROKE
         strokeWidth = dp(8f)
         strokeCap = Paint.Cap.ROUND
     }
     private val route = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF0DFFF.toInt()
+        color = 0xFF65E7A4.toInt()
         style = Paint.Style.STROKE
         strokeWidth = dp(2.5f)
         strokeCap = Paint.Cap.ROUND
@@ -245,6 +245,8 @@ class NovaRouteMapView(context: Context) : View(context) {
             canvas.restore()
         }
 
+        route.color = if (connected) 0xFF65E7A4.toInt() else 0xFFC1A8F3.toInt()
+        routeGlow.color = if (connected) 0x6654E7A3 else 0x557B65D7
         val user = userLocation
         val server = destination
         val a = user?.let { project(it.latitude, it.longitude, mapWidth, mapHeight) }
