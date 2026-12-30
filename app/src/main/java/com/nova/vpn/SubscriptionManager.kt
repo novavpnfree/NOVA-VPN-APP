@@ -48,16 +48,85 @@ object SubscriptionManager {
     private const val MODE_KEY = "restriction_mode"
 
     val blacklistSources = listOf(
-        SubscriptionSource("ЧС · VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt", SubscriptionMode.BLACKLIST),
-        SubscriptionSource("ЧС · Pizduk SUB", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/sub", SubscriptionMode.BLACKLIST),
-        SubscriptionSource("ЧС · SUB-AGGREGATOR", "https://raw.githubusercontent.com/Korol5028/sub-aggregator/main/output/xray.json#SUB-AGGREGATOR", SubscriptionMode.BLACKLIST),
-        SubscriptionSource("ЧС · Hiddify VlessKeys", "https://raw.githubusercontent.com/terik21/HiddifySubs-VlessKeys/refs/heads/main/main", SubscriptionMode.BLACKLIST)
+        // Existing NOVA and community feeds are preserved.
+        SubscriptionSource(
+            "ЧС · Pizduk SUB",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/sub",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · Pizduk AUTO2",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/suB.auto2",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · VLESSFORU",
+            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · Bunker Premium",
+            "https://hub.mos.ru/akelladejavu/bunker-premium/-/raw/main/pass_b64.txt",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · NOVA · Real",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · NOVA · AUTO JSON",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20AUTO%F0%9F%8E%84",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · SUB-AGGREGATOR",
+            "https://raw.githubusercontent.com/Korol5028/sub-aggregator/main/output/xray.json#SUB-AGGREGATOR",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
+            "ЧС · Hiddify VlessKeys",
+            "https://raw.githubusercontent.com/terik21/HiddifySubs-VlessKeys/refs/heads/main/main",
+            SubscriptionMode.BLACKLIST
+        )
     )
 
     val whitelistSources = listOf(
-        SubscriptionSource("БС · Zloy whitelist", "https://whitelist-free-zloy201107.apruxdomain.online/mix.txt", SubscriptionMode.WHITELIST),
-        SubscriptionSource("БС · Pizduk WL", "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl", SubscriptionMode.WHITELIST),
-        SubscriptionSource("БС · VLESSFORU", "https://sub.vlessfo.ru/vlessforu/working_configs.txt", SubscriptionMode.WHITELIST)
+        SubscriptionSource(
+            "БС · VLESSFORU",
+            "https://sub.vlessfo.ru/vlessforu/working_configs.txt",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pizduk WL",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pizduk WL AUTO2",
+            "https://raw.githubusercontent.com/PizdukMod/PizdukVPN/refs/heads/main/wl.auto2",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Pozor",
+            "https://pozor.bond/sub/h4hzbsee53be",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · NOVA · BS",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Nova%20vpn%20bs",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · NOVA · BS AUTO JSON",
+            "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/%F0%9F%8E%84NOVA%20VPN%20BS%20AUTO%F0%9F%8E%84",
+            SubscriptionMode.WHITELIST
+        ),
+        SubscriptionSource(
+            "БС · Zloy whitelist",
+            "https://whitelist-free-zloy201107.apruxdomain.online/mix.txt",
+            SubscriptionMode.WHITELIST
+        )
     )
 
     val allSources: List<SubscriptionSource> = blacklistSources + whitelistSources
