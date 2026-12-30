@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 class ServersActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
     private val executor = Executors.newSingleThreadExecutor()
-    private var mode = SubscriptionManager.loadMode(this)
+    private var mode: SubscriptionMode = SubscriptionMode.BLACKLIST
     private var candidates: List<SavedConnection> = emptyList()
     private var ordered: List<SavedConnection> = emptyList()
     private var pingById: Map<String, Long> = emptyMap()
@@ -35,6 +35,8 @@ class ServersActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        mode = runCatching { SubscriptionManager.loadMode(this) }
+            .getOrDefault(SubscriptionMode.BLACKLIST)
         applySystemBars()
         try {
             buildUi()
@@ -428,7 +430,9 @@ class ServersActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val savedMode = SubscriptionManager.loadMode(this)
+        if (!::list.isInitialized) return
+        val savedMode = runCatching { SubscriptionManager.loadMode(this) }
+            .getOrDefault(mode)
         if (savedMode != mode) {
             mode = savedMode
             resetPing()

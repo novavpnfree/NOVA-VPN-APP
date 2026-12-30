@@ -11,6 +11,9 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
@@ -18,6 +21,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.CancellationSignal
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -29,11 +33,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Switch
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executor
+import java.util.function.Consumer
 
 class MainActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
@@ -46,7 +50,6 @@ class MainActivity : Activity() {
     private var displayedTheme: NovaTheme? = null
     private var tapAnimator: AnimatorSet? = null
     private val executor = Executors.newSingleThreadExecutor()
-    private val diagnosticExecutor = Executors.newSingleThreadExecutor()
     private val subscriptionExecutor = Executors.newSingleThreadExecutor()
     private val geoExecutor = Executors.newSingleThreadExecutor()
     private val connectionSnapshotExecutor = Executors.newSingleThreadExecutor()
@@ -56,6 +59,12 @@ class MainActivity : Activity() {
     private var connectionSnapshotRequestId = 0L
     private var serverScreenOpening = false
     private var geoLookupConnectionId: String? = null
+    private var deviceLocationManager: LocationManager? = null
+    private var deviceLocationListener: LocationListener? = null
+    private var locationCancellationSignal: CancellationSignal? = null
+    private var locationRequestInFlight = false
+    private var lastDeviceLocationTime = 0L
+    private var userLocationGeo: ServerGeoLocation? = null
     private var connectionPulse: AnimatorSet? = null
     private var idlePulse: AnimatorSet? = null
     private var ambientAnimator: ValueAnimator? = null
@@ -68,23 +77,12 @@ class MainActivity : Activity() {
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
     private lateinit var routeMapView: NovaRouteMapView
+    private lateinit var locationHintText: TextView
+    private lateinit var modeSwitch: NovaModeSwitchView
     private lateinit var refreshButton: Button
-    private lateinit var lastRefreshText: TextView
-    private lateinit var sessionText: TextView
     private lateinit var sourceSummaryText: TextView
-    private lateinit var blacklistModeCard: LinearLayout
-    private lateinit var whitelistModeCard: LinearLayout
-    private lateinit var blacklistModeTitle: TextView
-    private lateinit var whitelistModeTitle: TextView
-    private lateinit var blacklistModeSubtitle: TextView
-    private lateinit var whitelistModeSubtitle: TextView
-    private lateinit var blacklistModeStatus: TextView
-    private lateinit var whitelistModeStatus: TextView
-    private lateinit var diagnosticText: TextView
     private lateinit var killSwitchStatusText: TextView
     private lateinit var killSwitchToggle: Switch
-    private lateinit var diagnosticButton: Button
-    @Volatile private var diagnosticRunning = false
     @Volatile private var refreshingSubscriptions = false
     @Volatile private var pendingRefreshMode: SubscriptionMode? = null
     @Volatile private var pendingRefreshShowToast = false
@@ -94,6 +92,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
+        private const val USER_LOCATION_PERMISSION_REQUEST = 703
         private const val MAX_AUTOPICK_CANDIDATES = 1_200
         private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
@@ -109,6 +108,8 @@ class MainActivity : Activity() {
         updateNodeCount()
         handler.post(statusTicker)
         requestBackgroundOperationAccess()
+        if (hasLocationPermission()) locateUserNow()
+        else updateLocationHint("ГЕОЛОКАЦИЯ НЕ ВКЛЮЧЕНА · НАЖМИ, ЧТОБЫ ПОКАЗАТЬ ТВОЁ МЕСТО")
         if (SubscriptionManager.lastRefresh(this) == 0L ||
             System.currentTimeMillis() - SubscriptionManager.lastRefresh(this) > 55 * 60 * 1000L
         ) {
@@ -124,8 +125,6 @@ class MainActivity : Activity() {
 
         val screen = FrameLayout(this).apply { background = backgroundGradient }
         screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
-        routeMapView = NovaRouteMapView(this).apply { alpha = 0.96f }
-        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, dp(230), Gravity.TOP))
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -178,152 +177,111 @@ class MainActivity : Activity() {
             letterSpacing = 0.12f
             setPadding(dp(2), 0, 0, dp(6))
         })
-        val modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        modeSwitch = NovaModeSwitchView(this, SubscriptionManager.loadMode(this)) { selected ->
+            selectMode(selected)
         }
-        blacklistModeCard = createModeCard(SubscriptionMode.BLACKLIST)
-        whitelistModeCard = createModeCard(SubscriptionMode.WHITELIST)
-        modeRow.addView(
-            blacklistModeCard,
-            LinearLayout.LayoutParams(0, dp(80), 1f).apply { marginEnd = dp(5) }
-        )
-        modeRow.addView(
-            whitelistModeCard,
-            LinearLayout.LayoutParams(0, dp(80), 1f).apply { marginStart = dp(5) }
-        )
-        page.addView(modeRow, marginParams(bottom = 12))
-        updateModeSelection()
+        page.addView(modeSwitch, LinearLayout.LayoutParams(-1, dp(60)).apply { bottomMargin = dp(12) })
 
-        val statusCard = card(panelColor).apply {
-            setPadding(dp(15), dp(12), dp(15), dp(11))
-        }
-        statusCard.addView(label("СОСТОЯНИЕ VPN", 9f, mutedColor, true).apply {
-            letterSpacing = 0.12f
-        })
-        stateText = label("Отключено", 20f, textColor, true).apply {
-            setPadding(0, dp(4), 0, 0)
-        }
+        val statusCard = card(panelColor).apply { setPadding(dp(15), dp(12), dp(15), dp(12)) }
+        statusCard.addView(label("СОСТОЯНИЕ VPN", 9f, mutedColor, true).apply { letterSpacing = 0.12f })
+        stateText = label("Отключено", 20f, textColor, true).apply { setPadding(0, dp(5), 0, 0) }
         statusCard.addView(stateText)
         detailText = label("Защищённый канал готов к запуску.", 12f, mutedColor).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(2), 0, 0)
+            setPadding(0, dp(3), 0, 0)
         }
         statusCard.addView(detailText)
-        page.addView(statusCard, marginParams(bottom = 8))
+        page.addView(statusCard, marginParams(bottom = 10))
+
+        val mapPanel = card(panelColor).apply { setPadding(dp(9), dp(9), dp(9), dp(8)) }
+        mapPanel.addView(label("МАРШРУТ ПОДКЛЮЧЕНИЯ", 10f, textColor, true).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(3), dp(1), dp(3), dp(5))
+        })
+        routeMapView = NovaRouteMapView(this)
+        mapPanel.addView(routeMapView, LinearLayout.LayoutParams(-1, dp(210)))
+        locationHintText = label("ГЕОЛОКАЦИЯ НЕ ВКЛЮЧЕНА · НАЖМИ, ЧТОБЫ ПОКАЗАТЬ ТВОЁ МЕСТО", 9f, accentColor, true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(dp(4), dp(7), dp(4), dp(2))
+            isClickable = true
+            isFocusable = true
+            foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
+            setOnClickListener { requestUserLocationAccess() }
+        }
+        mapPanel.addView(locationHintText)
+        page.addView(mapPanel, marginParams(bottom = 11))
 
         connectButton = createConnectControl()
-        page.addView(
-            connectButton,
-            LinearLayout.LayoutParams(-1, dp(82)).apply {
-                gravity = Gravity.CENTER
-                leftMargin = dp(12)
-                rightMargin = dp(12)
-                topMargin = dp(9)
-                bottomMargin = dp(8)
-            }
-        )
+        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(76)).apply {
+            leftMargin = dp(10)
+            rightMargin = dp(10)
+            bottomMargin = dp(11)
+        })
         connectButton.setOnClickListener {
             animateConnectTap()
             handleConnectionButtonClick()
         }
 
-        page.addView(label("ЗАЩИЩЁННЫЙ КАНАЛ NOVA", 10f, mutedColor, true).apply {
-            gravity = Gravity.CENTER
-            letterSpacing = 0.13f
-            setPadding(0, dp(1), 0, dp(11))
-        })
-
-        val serverAndSession = LinearLayout(this).apply {
+        val serverCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-        val serverCard = card(panelColor).apply {
-            setPadding(dp(13), dp(10), dp(13), dp(10))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(palette.cardStart, palette.cardEnd)
+            ).apply {
+                cornerRadius = dp(19).toFloat()
+                setStroke(dp(1), palette.border)
+            }
             isClickable = true
             isFocusable = true
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
+            elevation = dp(2).toFloat()
         }
-        serverCard.addView(label("СЕРВЕР", 10f, mutedColor, true))
-        serverText = label("Авто", 17f, textColor, true).apply {
-            setPadding(0, dp(5), 0, 0)
+        serverCard.addView(
+            NovaIconView(this, NovaIconKind.SERVERS, accentColor),
+            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) }
+        )
+        val serverInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        serverInfo.addView(label("ВЫБРАННЫЙ СЕРВЕР", 9f, mutedColor, true))
+        serverText = label("Авто", 15f, textColor, true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        serverCard.addView(serverText)
-        serverCard.addView(label("Нажми, чтобы выбрать", 10f, accentColor).apply {
             setPadding(0, dp(3), 0, 0)
-        })
+        }
+        serverInfo.addView(serverText)
+        serverInfo.addView(label("НАЖМИ, ЧТОБЫ ИЗМЕНИТЬ", 8.5f, accentColor, true).apply { setPadding(0, dp(3), 0, 0) })
+        serverCard.addView(serverInfo, LinearLayout.LayoutParams(0, -2, 1f))
         serverCard.setOnClickListener { openServers() }
         NovaAnimations.attachPress(serverCard)
+        page.addView(serverCard, marginParams(bottom = 9))
 
-        val sessionCard = card(panelColor).apply {
-            setPadding(dp(13), dp(10), dp(13), dp(10))
-        }
-        sessionCard.addView(label("СЕССИЯ", 10f, mutedColor, true))
-        sessionText = label("00:00", 17f, textColor, true).apply {
-            setPadding(0, dp(5), 0, 0)
-        }
-        sessionCard.addView(sessionText)
-        sessionCard.addView(label("Время подключения", 10f, mutedColor).apply {
-            setPadding(0, dp(3), 0, 0)
-        })
-
-        serverAndSession.addView(serverCard, LinearLayout.LayoutParams(0, dp(94), 1f).apply {
-            marginEnd = dp(5)
-        })
-        serverAndSession.addView(sessionCard, LinearLayout.LayoutParams(0, dp(94), 1f).apply {
-            marginStart = dp(5)
-        })
-        page.addView(serverAndSession, marginParams(bottom = 9))
-
-        val stats = card(panelColor).apply {
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
+        val stats = card(panelColor).apply { setPadding(dp(14), dp(10), dp(14), dp(10)) }
         nodesText = label("Серверов: 0", 14f, textColor, true)
         stats.addView(nodesText)
-        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 11f, mutedColor).apply {
-            setPadding(0, dp(3), 0, 0)
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        stats.addView(sourceSummaryText)
-        lastRefreshText = label(lastRefreshSummary(), 10f, mutedColor).apply {
-            setPadding(0, dp(3), 0, 0)
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        stats.addView(lastRefreshText)
-        diagnosticText = label("Интернет и Telegram ещё не проверялись.", 10f, mutedColor).apply {
+        sourceSummaryText = label(sourceSummary(SubscriptionManager.loadMode(this)), 10.5f, mutedColor).apply {
             setPadding(0, dp(4), 0, 0)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        stats.addView(diagnosticText)
-        page.addView(stats, marginParams(bottom = 8))
+        stats.addView(sourceSummaryText)
+        page.addView(stats, marginParams(bottom = 9))
 
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        refreshButton = button("ОБНОВИТЬ")
-        diagnosticButton = button("ПРОВЕРИТЬ")
-        actionRow.addView(
-            refreshButton,
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) }
-        )
-        actionRow.addView(
-            diagnosticButton,
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(5) }
-        )
-        page.addView(actionRow, marginParams(bottom = 9))
+        refreshButton = button("ОБНОВИТЬ ПОДПИСКИ")
+        page.addView(refreshButton, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            leftMargin = dp(4)
+            rightMargin = dp(4)
+            bottomMargin = dp(8)
+        })
         refreshButton.setOnClickListener { refreshSubscriptions(showToast = true) }
-        diagnosticButton.setOnClickListener { runDiagnostics() }
-
-        page.addView(label("NOVA VPN  ·  v" + BuildConfig.VERSION_NAME, 10f, mutedColor).apply {
+        page.addView(label("NOVA VPN  ·  v" + BuildConfig.VERSION_NAME, 9f, mutedColor).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, dp(3), 0, dp(3))
         })
 
         shell.addView(
@@ -332,7 +290,6 @@ class MainActivity : Activity() {
         )
         setContentView(screen)
         NovaAnimations.attachPress(refreshButton)
-        NovaAnimations.attachPress(diagnosticButton)
     }
 
     private fun roundedBackground(color: Int, radius: Int) =
@@ -370,74 +327,12 @@ class MainActivity : Activity() {
         return "$count $noun · режим ${mode.shortTitle} · автообновление каждый час"
     }
 
-    private fun lastRefreshSummary(
-        mode: SubscriptionMode = SubscriptionManager.loadMode(this)
-    ): String {
-        val timestamp = SubscriptionManager.lastRefresh(this, mode)
-        if (timestamp <= 0L) return "Последнее обновление ${mode.shortTitle}: ещё не выполнялось"
-        val formatted = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
-            .format(Date(timestamp))
-        return "Последнее обновление ${mode.shortTitle}: $formatted"
-    }
-
-    private fun createModeCard(mode: SubscriptionMode): LinearLayout {
-        val isBlacklist = mode == SubscriptionMode.BLACKLIST
-        val title = label(if (isBlacklist) "ЧС" else "БС", 19f, textColor, true)
-        val subtitle = label(if (isBlacklist) "Чёрный список" else "Белый список", 11f, mutedColor)
-            .apply { setPadding(0, dp(1), 0, 0) }
-        val status = label("НАЖМИТЕ ДЛЯ ВЫБОРА", 9f, mutedColor, true).apply {
-            letterSpacing = 0.04f
-            setPadding(0, dp(2), 0, 0)
-        }
-        if (isBlacklist) {
-            blacklistModeTitle = title
-            blacklistModeSubtitle = subtitle
-            blacklistModeStatus = status
-        } else {
-            whitelistModeTitle = title
-            whitelistModeSubtitle = subtitle
-            whitelistModeStatus = status
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(8), dp(13), dp(8))
-            minimumHeight = dp(80)
-            elevation = dp(3).toFloat()
-            isClickable = true
-            isFocusable = true
-            foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
-            addView(title)
-            addView(subtitle)
-            addView(status)
-            setOnClickListener { selectMode(mode) }
-            NovaAnimations.attachPress(this)
-        }
-    }
-
-    private fun modeBackground(mode: SubscriptionMode, selected: Boolean) =
-        GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            if (selected) {
-                intArrayOf(palette.selectedStart, palette.selectedEnd)
-            } else {
-                intArrayOf(palette.unselectedStart, palette.unselectedEnd)
-            }
-        ).apply {
-            cornerRadius = dp(18).toFloat()
-            setStroke(
-                if (selected) dp(2) else dp(1),
-                if (selected) palette.accent else palette.border
-            )
-        }
-
     private fun selectMode(mode: SubscriptionMode) {
         val previous = SubscriptionManager.loadMode(this)
         if (previous == mode) {
-            updateModeSelection(animate = true)
+            modeSwitch.setSelectedMode(mode, animated = true)
             return
         }
-
         val previousState = VpnStatus.state.value
         if (busy) {
             cancelRequested = true
@@ -448,11 +343,10 @@ class MainActivity : Activity() {
         ) {
             AutoVlessVpnService.stop(this)
         }
-
         SubscriptionManager.saveMode(this, mode)
-        updateModeSelection(animate = true)
-        updateNodeCount()
-        lastRefreshText.text = lastRefreshSummary(mode)
+        modeSwitch.setSelectedMode(mode, animated = true)
+        geoLookupConnectionId = null
+        updateNodeCount(force = true)
         setDetails(
             if (busy || previousState == VpnConnectionState.CONNECTED ||
                 previousState == VpnConnectionState.CONNECTING ||
@@ -464,95 +358,6 @@ class MainActivity : Activity() {
             }
         )
         refreshSubscriptions(showToast = false, mode = mode)
-    }
-
-    private fun updateModeSelection(animate: Boolean = false) {
-        if (!::blacklistModeCard.isInitialized || !::whitelistModeCard.isInitialized) return
-        val selected = SubscriptionManager.loadMode(this)
-        val blacklistSelected = selected == SubscriptionMode.BLACKLIST
-        blacklistModeCard.background = modeBackground(SubscriptionMode.BLACKLIST, blacklistSelected)
-        whitelistModeCard.background = modeBackground(SubscriptionMode.WHITELIST, !blacklistSelected)
-        blacklistModeTitle.setTextColor(if (blacklistSelected) textColor else mutedColor)
-        whitelistModeTitle.setTextColor(if (!blacklistSelected) textColor else mutedColor)
-        blacklistModeSubtitle.setTextColor(if (blacklistSelected) accentColor else mutedColor)
-        whitelistModeSubtitle.setTextColor(if (!blacklistSelected) accentColor else mutedColor)
-        blacklistModeStatus.text = if (blacklistSelected) "● ВЫБРАНО" else "НАЖМИТЕ ДЛЯ ВЫБОРА"
-        whitelistModeStatus.text = if (!blacklistSelected) "● ВЫБРАНО" else "НАЖМИТЕ ДЛЯ ВЫБОРА"
-        blacklistModeStatus.setTextColor(if (blacklistSelected) accentColor else mutedColor)
-        whitelistModeStatus.setTextColor(if (!blacklistSelected) accentColor else mutedColor)
-        if (animate) {
-            val activeCard = if (blacklistSelected) blacklistModeCard else whitelistModeCard
-            val inactiveCard = if (blacklistSelected) whitelistModeCard else blacklistModeCard
-            activeCard.animate().cancel()
-            inactiveCard.animate().cancel()
-            activeCard.animate()
-                .alpha(0.86f)
-                .scaleX(0.975f)
-                .scaleY(0.975f)
-                .setDuration(100L)
-                .withEndAction {
-                    activeCard.animate()
-                        .alpha(1f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(300L)
-                        .setInterpolator(OvershootInterpolator(1.08f))
-                        .start()
-                }
-                .start()
-            inactiveCard.animate()
-                .alpha(0.76f)
-                .setDuration(100L)
-                .withEndAction {
-                    inactiveCard.animate()
-                        .alpha(0.92f)
-                        .setDuration(220L)
-                        .setInterpolator(AccelerateDecelerateInterpolator())
-                        .start()
-                }
-                .start()
-        }
-    }
-
-    private fun setModeCardsEnabled(enabled: Boolean) {
-        if (!::blacklistModeCard.isInitialized || !::whitelistModeCard.isInitialized) return
-        // Mode selection must never be disabled by subscription refresh or VPN startup.
-        listOf(blacklistModeCard, whitelistModeCard).forEach { card ->
-            card.isEnabled = true
-            card.isClickable = true
-            card.alpha = 1f
-        }
-    }
-
-    private fun runDiagnostics() {
-        if (busy || diagnosticRunning) return
-        diagnosticRunning = true
-        diagnosticButton.isEnabled = false
-        diagnosticButton.alpha = 0.55f
-        diagnosticText.text = "Проверяю интернет и доступность Telegram…"
-
-        diagnosticExecutor.execute {
-            val vpnActive = VpnStatus.state.value == VpnConnectionState.CONNECTED ||
-                VpnStatus.state.value == VpnConnectionState.VERIFYING
-            val result = TunnelConnectivityChecker.check(throughProxy = vpnActive)
-            val via = if (vpnActive) "через VPN" else "без VPN"
-            val message = when {
-                result.internetAvailable && result.telegramAvailable ->
-                    "Интернет и Telegram доступны · ${result.elapsedMs} мс · $via"
-                result.internetAvailable ->
-                    "Интернет доступен, но Telegram не прошёл проверку · $via"
-                result.telegramAvailable ->
-                    "Telegram отвечает, но общая проверка интернета не прошла · $via"
-                else ->
-                    "Интернет и Telegram не подтвердили доступность · $via"
-            }
-            runOnUiThread {
-                diagnosticText.text = message
-                diagnosticRunning = false
-                diagnosticButton.isEnabled = !busy
-                diagnosticButton.alpha = if (busy) 0.55f else 1f
-            }
-        }
     }
 
     private fun handleConnectionButtonClick() {
@@ -838,9 +643,6 @@ class MainActivity : Activity() {
             pendingRefreshMode = mode
             pendingRefreshShowToast = pendingRefreshShowToast || showToast
             runOnUiThread {
-                if (::lastRefreshText.isInitialized) {
-                    lastRefreshText.text = "Обновление " + mode.shortTitle + " поставлено в очередь…"
-                }
             }
             return
         }
@@ -849,7 +651,6 @@ class MainActivity : Activity() {
         runOnUiThread {
             refreshButton.isEnabled = false
             refreshButton.alpha = 0.55f
-            lastRefreshText.text = "Обновляю подписки " + mode.shortTitle + "…"
         }
 
         subscriptionExecutor.execute {
@@ -865,7 +666,6 @@ class MainActivity : Activity() {
                     refreshButton.isEnabled = !busy
                     refreshButton.alpha = if (busy) 0.55f else 1f
                     updateNodeCount(force = true)
-                    lastRefreshText.text = lastRefreshSummary()
 
                     if (result != null && showToast) {
                         android.widget.Toast.makeText(
@@ -1077,12 +877,11 @@ class MainActivity : Activity() {
     private fun setButtonsEnabled(enabled: Boolean) {
         refreshButton.isEnabled = enabled && !refreshingSubscriptions
         refreshButton.alpha = if (enabled && !refreshingSubscriptions) 1f else 0.55f
-        diagnosticButton.isEnabled = enabled && !diagnosticRunning
-        diagnosticButton.alpha = if (enabled && !diagnosticRunning) 1f else 0.55f
         connectButton.isEnabled = true
         connectButton.isClickable = true
         connectButton.alpha = 1f
-        setModeCardsEnabled(true)
+        modeSwitch.isEnabled = true
+        modeSwitch.isClickable = true
     }
 
     private fun requestBackgroundOperationAccess() {
@@ -1097,15 +896,19 @@ class MainActivity : Activity() {
         }
     }
 
-    @Deprecated("Compatibility callback for Android 13+ notification permission")
+    @Deprecated("Legacy Android permission callback")
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 702) {
-            handler.postDelayed({
+        when (requestCode) {
+            USER_LOCATION_PERMISSION_REQUEST -> {
+                if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) locateUserNow()
+                else updateLocationHint("ГЕОЛОКАЦИЯ ЗАПРЕЩЕНА · НАЖМИ, ЧТОБЫ ПОВТОРИТЬ")
+            }
+            702 -> handler.postDelayed({
                 BackgroundAccessHelper.requestBatteryExemption(this)
             }, 500L)
         }
@@ -1119,19 +922,6 @@ class MainActivity : Activity() {
                 val id = VpnStatus.activeConnectionId.value
                 val node = id?.let { connectionSnapshotById[it] }
                 animateText(serverText, node?.name ?: "Автоматически выбран")
-                val sessionPrefs = getSharedPreferences("nova_session", MODE_PRIVATE)
-                var startedAt = sessionPrefs.getLong("started_at", 0L)
-                if (startedAt <= 0L) {
-                    startedAt = System.currentTimeMillis()
-                    sessionPrefs.edit().putLong("started_at", startedAt).apply()
-                }
-                if (::sessionText.isInitialized) {
-                    val elapsed = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
-                    sessionText.text = String.format(
-                        Locale.getDefault(), "%02d:%02d",
-                        elapsed / 3600L, (elapsed % 3600L) / 60L
-                    ) + ":" + String.format(Locale.getDefault(), "%02d", elapsed % 60L)
-                }
             }
             VpnConnectionState.CONNECTING -> {
                 animateText(stateText, "Подключаюсь…")
@@ -1156,11 +946,7 @@ class MainActivity : Activity() {
                 animateText(stateText, "Отключено")
                 val chosen = ConnectionStore.selectedId(this)?.let { connectionSnapshotById[it] }
                 animateText(serverText, chosen?.name ?: "Авто")
-                getSharedPreferences("nova_session", MODE_PRIVATE).edit().remove("started_at").apply()
             }
-        }
-        if (::sessionText.isInitialized && VpnStatus.state.value != VpnConnectionState.CONNECTED) {
-            sessionText.text = "00:00:00"
         }
         animateText(connectButtonLabel, when {
             selectingAutomatically -> "ОТМЕНИТЬ ПОДБОР"
@@ -1173,7 +959,6 @@ class MainActivity : Activity() {
         })
         updateConnectionAnimation()
         updateRouteMap()
-        if (::lastRefreshText.isInitialized) lastRefreshText.text = lastRefreshSummary()
     }
 
     private fun updateRouteMap() {
@@ -1184,14 +969,13 @@ class MainActivity : Activity() {
             state == VpnConnectionState.CONNECTING ||
             state == VpnConnectionState.VERIFYING
         routeMapView.setConnectionState(connected, connecting)
+        routeMapView.setUserLocation(userLocationGeo)
 
-        if (!connected) {
+        val id = if (connected) VpnStatus.activeConnectionId.value ?: ConnectionStore.selectedId(this)
+        else ConnectionStore.selectedId(this)
+        if (id.isNullOrBlank()) {
             geoLookupConnectionId = null
-            return
-        }
-
-        val id = VpnStatus.activeConnectionId.value ?: run {
-            routeMapView.setDestinationPending()
+            routeMapView.setDestination(null)
             return
         }
         if (geoLookupConnectionId == id) return
@@ -1204,24 +988,16 @@ class MainActivity : Activity() {
         geoLookupConnectionId = id
         routeMapView.setDestinationPending()
         geoExecutor.execute {
-            val profile = runCatching {
-                ConnectionProfileParser.parse(saved.link)
-            }.getOrNull()
-            val resolved = ServerLocationLookup.knownFromLabel(saved.name)
-                ?: profile?.let {
-                    ServerLocationLookup.lookup(applicationContext, it.host)
-                        ?: ServerLocationLookup.knownFromLabel(it.name.orEmpty())
-                }
+            val profile = runCatching { ConnectionProfileParser.parse(saved.link) }.getOrNull()
+            val resolved = profile?.let { ServerLocationLookup.lookup(applicationContext, it.host) }
+                ?: ServerLocationLookup.knownFromLabel(saved.name)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed &&
-                    VpnStatus.state.value == VpnConnectionState.CONNECTED &&
-                    VpnStatus.activeConnectionId.value == id &&
+                    (VpnStatus.activeConnectionId.value == id || ConnectionStore.selectedId(this) == id) &&
                     ::routeMapView.isInitialized
                 ) {
                     routeMapView.setDestination(resolved)
-                    if (resolved != null) {
-                        animateText(serverText, resolved.country + " · " + saved.name)
-                    }
+                    if (resolved == null) updateLocationHint("НЕ УДАЛОСЬ ОПРЕДЕЛИТЬ СТРАНУ СЕРВЕРА")
                 }
             }
         }
@@ -1334,6 +1110,118 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestUserLocationAccess() {
+        if (hasLocationPermission()) {
+            locateUserNow()
+            return
+        }
+        requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            USER_LOCATION_PERMISSION_REQUEST
+        )
+    }
+
+    private fun updateLocationHint(message: String) {
+        if (::locationHintText.isInitialized) locationHintText.text = message
+    }
+
+    private fun locateUserNow() {
+        if (!hasLocationPermission() || locationRequestInFlight || isFinishing || isDestroyed) return
+        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        deviceLocationManager = manager
+        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+            .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+
+        var recent: Location? = null
+        for (provider in providers) {
+            val candidate = runCatching { manager.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            val age = System.currentTimeMillis() - candidate.time
+            if (age in 0..(6L * 60L * 60L * 1000L) && (recent == null || candidate.time > recent.time)) recent = candidate
+        }
+        recent?.let(::applyDeviceLocation)
+        if (providers.isEmpty()) {
+            updateLocationHint("ВКЛЮЧИ ГЕОЛОКАЦИЮ В НАСТРОЙКАХ ANDROID")
+            return
+        }
+        locationRequestInFlight = true
+        updateLocationHint(if (userLocationGeo == null) "ОПРЕДЕЛЯЮ ТВОЁ МЕСТОПОЛОЖЕНИЕ…" else "ОБНОВЛЯЮ ТВОЁ МЕСТОПОЛОЖЕНИЕ…")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestCurrentLocation(manager, providers, 0)
+        else requestLegacyLocation(manager, providers)
+    }
+
+    private fun requestCurrentLocation(manager: LocationManager, providers: List<String>, index: Int) {
+        if (index >= providers.size || isFinishing || isDestroyed) {
+            locationRequestInFlight = false
+            updateLocationHint(if (userLocationGeo == null) "НЕ УДАЛОСЬ ПОЛУЧИТЬ GPS · НАЖМИ, ЧТОБЫ ПОВТОРИТЬ" else "МЕСТОПОЛОЖЕНИЕ ОПРЕДЕЛЕНО · ОБНОВИТЬ")
+            return
+        }
+        val signal = CancellationSignal()
+        locationCancellationSignal?.cancel()
+        locationCancellationSignal = signal
+        try {
+            manager.getCurrentLocation(
+                providers[index],
+                signal,
+                Executor { handler.post(it) },
+                Consumer<Location?> { location ->
+                    if (isFinishing || isDestroyed) return@Consumer
+                    if (location != null) {
+                        locationRequestInFlight = false
+                        locationCancellationSignal = null
+                        applyDeviceLocation(location)
+                    } else requestCurrentLocation(manager, providers, index + 1)
+                }
+            )
+        } catch (_: SecurityException) {
+            locationRequestInFlight = false
+            updateLocationHint("НЕТ РАЗРЕШЕНИЯ НА ГЕОЛОКАЦИЮ · НАЖМИ ДЛЯ ПОВТОРА")
+        } catch (_: RuntimeException) {
+            requestCurrentLocation(manager, providers, index + 1)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestLegacyLocation(manager: LocationManager, providers: List<String>) {
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                locationRequestInFlight = false
+                runCatching { manager.removeUpdates(this) }
+                deviceLocationListener = null
+                applyDeviceLocation(location)
+            }
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+        }
+        deviceLocationListener = listener
+        try {
+            providers.forEach { manager.requestLocationUpdates(it, 1_000L, 0f, listener, Looper.getMainLooper()) }
+        } catch (_: SecurityException) {
+            locationRequestInFlight = false
+            deviceLocationListener = null
+            updateLocationHint("НЕТ РАЗРЕШЕНИЯ НА ГЕОЛОКАЦИЮ · НАЖМИ ДЛЯ ПОВТОРА")
+        } catch (_: RuntimeException) {
+            locationRequestInFlight = false
+            deviceLocationListener = null
+            updateLocationHint("НЕ УДАЛОСЬ ПОЛУЧИТЬ GPS · НАЖМИ ДЛЯ ПОВТОРА")
+        }
+    }
+
+    private fun applyDeviceLocation(location: Location) {
+        if (!location.latitude.isFinite() || !location.longitude.isFinite() || location.time < lastDeviceLocationTime) return
+        lastDeviceLocationTime = location.time
+        userLocationGeo = ServerGeoLocation("ВАШЕ МЕСТО", "ME", location.latitude, location.longitude)
+        if (::routeMapView.isInitialized) {
+            routeMapView.setUserLocation(userLocationGeo)
+            updateRouteMap()
+        }
+        updateLocationHint("ТВОЁ МЕСТОПОЖЕНИЕ ПОКАЗАНО НА КАРТЕ · ОБНОВИТЬ")
     }
 
     private val statusTicker = object : Runnable {
@@ -1496,7 +1384,9 @@ class MainActivity : Activity() {
             recreate()
             return
         }
+        modeSwitch.setSelectedMode(SubscriptionManager.loadMode(this), animated = true)
         updateNodeCount(force = connectionSnapshotMode == SubscriptionManager.loadMode(this))
+        if (hasLocationPermission() && userLocationGeo == null) locateUserNow()
         startAmbientAnimations()
         if (::connectButton.isInitialized) updateConnectionAnimation()
     }
@@ -1505,7 +1395,11 @@ class MainActivity : Activity() {
         handler.removeCallbacks(statusTicker)
         stopAmbientAnimations()
         executor.shutdownNow()
-        diagnosticExecutor.shutdownNow()
+        locationCancellationSignal?.cancel()
+        locationCancellationSignal = null
+        deviceLocationListener?.let { runCatching { deviceLocationManager?.removeUpdates(it) } }
+        deviceLocationListener = null
+        locationRequestInFlight = false
         geoExecutor.shutdownNow()
         connectionSnapshotRequestId++
         connectionSnapshotExecutor.shutdownNow()
