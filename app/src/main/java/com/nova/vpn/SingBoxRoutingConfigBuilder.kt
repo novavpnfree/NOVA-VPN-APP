@@ -116,7 +116,11 @@ object SingBoxRoutingConfigBuilder {
             rules += packageRule(bankingPackages, "direct")
         }
 
-        if (routing.siteEnabled) {
+        if (routing.bypassBankingAppsEnabled) {
+            rules += domainRule(RoutingPresetCatalog.bankingDomains.toList().sorted(), "direct")
+        }
+
+        if (routing.siteEnabled || routing.bypassBankingAppsEnabled) {
             rules +=
                 """
                     {

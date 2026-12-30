@@ -7,6 +7,43 @@ import java.net.URL
 import java.net.URLEncoder
 
 object ServerLocationLookup {
+    fun cachedUserLocation(context: Context): ServerGeoLocation? {
+        val raw = context.getSharedPreferences("nova_server_geo", Context.MODE_PRIVATE)
+            .getString("user_location", null) ?: return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val savedAt = json.optLong("saved_at", 0L)
+        if (System.currentTimeMillis() - savedAt > 30L * 24L * 60L * 60L * 1000L) return null
+        return parseResponse(json, includeCity = true)
+    }
+
+    fun lookupUser(context: Context, forceRefresh: Boolean = false): ServerGeoLocation? {
+        if (!forceRefresh) cachedUserLocation(context)?.let { return it }
+        val connection = (URL(
+            "https://ipwho.is/?fields=success,country,country_code,city,latitude,longitude"
+        ).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "NOVA-VPN-Android/0.3.9")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return null
+            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val result = parseResponse(json, includeCity = true) ?: return null
+            context.getSharedPreferences("nova_server_geo", Context.MODE_PRIVATE)
+                .edit()
+                .putString("user_location", json.put("saved_at", System.currentTimeMillis()).toString())
+                .apply()
+            return result
+        } catch (_: Exception) {
+            return null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun knownFromLabel(label: String): ServerGeoLocation? {
         val value = label.lowercase()
         val entries = listOf(
@@ -23,7 +60,15 @@ object ServerLocationLookup {
             Pair(listOf("turkey", "турци", "турция", "🇹🇷", " tr "), ServerGeoLocation("Турция", "TR", 38.9637, 35.2433)),
             Pair(listOf("switzerland", "швейцар", "🇨🇭", " ch "), ServerGeoLocation("Швейцария", "CH", 46.8182, 8.2275)),
             Pair(listOf("japan", "япони", "токио", "🇯🇵", " jp "), ServerGeoLocation("Япония", "JP", 36.2048, 138.2529)),
-            Pair(listOf("singapore", "сингапур", "🇸🇬", " sg "), ServerGeoLocation("Сингапур", "SG", 1.3521, 103.8198))
+            Pair(listOf("singapore", "сингапур", "🇸🇬", " sg "), ServerGeoLocation("Сингапур", "SG", 1.3521, 103.8198)),
+            Pair(listOf("brazil", "бразил", "сан-паулу", "🇧🇷", " br "), ServerGeoLocation("Бразилия", "BR", -14.2350, -51.9253)),
+            Pair(listOf("spain", "испания", "мадрид", "🇪🇸", " es "), ServerGeoLocation("Испания", "ES", 40.4637, -3.7492)),
+            Pair(listOf("italy", "италия", "рим", "🇮🇹", " it "), ServerGeoLocation("Италия", "IT", 41.8719, 12.5674)),
+            Pair(listOf("czech", "чех", "прага", "🇨🇿", " cz "), ServerGeoLocation("Чехия", "CZ", 49.8175, 15.4730)),
+            Pair(listOf("austria", "австри", "вена", "🇦🇹", " at "), ServerGeoLocation("Австрия", "AT", 47.5162, 14.5501)),
+            Pair(listOf("estonia", "эстони", "таллин", "🇪🇪", " ee "), ServerGeoLocation("Эстония", "EE", 58.5953, 25.0136)),
+            Pair(listOf("belgium", "бельги", "брюссель", "🇧🇪", " be "), ServerGeoLocation("Бельгия", "BE", 50.5039, 4.4699)),
+            Pair(listOf("romania", "румыни", "бухарест", "🇷🇴", " ro "), ServerGeoLocation("Румыния", "RO", 45.9432, 24.9668))
         )
         val padded = " $value "
         return entries.firstOrNull { entry ->
@@ -42,7 +87,7 @@ object ServerLocationLookup {
             val cache = runCatching { JSONObject(cached) }.getOrNull()
             val savedAt = cache?.optLong("saved_at", 0L) ?: 0L
             if (System.currentTimeMillis() - savedAt < 7L * 24L * 60L * 60L * 1000L) {
-                val cachedGeo = cache?.let(::parseResponse)
+                val cachedGeo = cache?.let { parseResponse(it) }
                 if (cachedGeo != null) return cachedGeo
             }
         }
@@ -74,13 +119,15 @@ object ServerLocationLookup {
         }
     }
 
-    private fun parseResponse(json: JSONObject): ServerGeoLocation? {
+    private fun parseResponse(json: JSONObject, includeCity: Boolean = false): ServerGeoLocation? {
         if (!json.optBoolean("success", false)) return null
         val country = json.optString("country").takeIf { it.isNotBlank() && it != "null" } ?: return null
         val code = json.optString("country_code").takeIf { it.isNotBlank() && it != "null" } ?: ""
+        val city = json.optString("city").takeIf { it.isNotBlank() && it != "null" }
         val latitude = json.optDouble("latitude", Double.NaN)
         val longitude = json.optDouble("longitude", Double.NaN)
         if (!latitude.isFinite() || !longitude.isFinite()) return null
-        return ServerGeoLocation(country, code, latitude, longitude)
+        val display = if (includeCity && city != null) "$city, $country" else country
+        return ServerGeoLocation(display, code, latitude, longitude)
     }
 }

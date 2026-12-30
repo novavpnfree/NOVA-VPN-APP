@@ -22,6 +22,5 @@ data class RoutingSettings(
 ) {
     val enabled: Boolean
         get() = siteEnabled || appEnabled ||
-            (bypassRussianAppsEnabled && russianPackages.isNotEmpty()) ||
-            (bypassBankingAppsEnabled && bankingPackages.isNotEmpty())
+            bypassRussianAppsEnabled || bypassBankingAppsEnabled
 }

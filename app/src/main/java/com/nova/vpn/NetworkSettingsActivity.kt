@@ -98,6 +98,8 @@ class NetworkSettingsActivity : Activity() {
         selectedPackages += initialRouting.packages
         russianPackages += initialRouting.russianPackages
         bankingPackages += initialRouting.bankingPackages
+        if (russianPackages.isEmpty()) russianPackages += RoutingPresetCatalog.detectRussianApps(this)
+        if (bankingPackages.isEmpty()) bankingPackages += RoutingPresetCatalog.detectBankingApps(this)
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -274,22 +276,15 @@ class NetworkSettingsActivity : Activity() {
             initialRouting.bypassRussianAppsEnabled
         )
         russianCard.addView(russianBypassSwitch, margin(top = 8))
-        russianAppsSummary = text(russianPackages.size.toString() + " приложений выбрано", 11f, muted)
-            .apply { setPadding(0, dp(7), 0, dp(7)) }
+        russianAppsSummary = text(
+            "Автоматически найдено: " + russianPackages.size + " установленных российских приложений",
+            11f, muted
+        ).apply { setPadding(0, dp(7), 0, 0) }
         russianCard.addView(russianAppsSummary)
-        val chooseRussianApps = button("ВЫБРАТЬ ПРИЛОЖЕНИЯ")
-        russianCard.addView(chooseRussianApps)
-        chooseRussianApps.setOnClickListener {
-            choosePackageSet(
-                "Российские приложения для обхода",
-                russianPackages
-            ) {
-                russianPackages.clear()
-                russianPackages.addAll(it)
-                russianAppsSummary.text = russianPackages.size.toString() + " приложений выбрано"
-                persistSettings()
-            }
-        }
+        russianCard.addView(text(
+            "При включении эти приложения идут напрямую, минуя VPN. Список определяется по названиям установленных приложений.",
+            10f, muted
+        ).apply { setPadding(0, dp(6), 0, 0) })
 
         val bankingCard = card()
         generalContent.addView(bankingCard, margin(bottom = 13))
@@ -299,22 +294,15 @@ class NetworkSettingsActivity : Activity() {
             initialRouting.bypassBankingAppsEnabled
         )
         bankingCard.addView(bankingBypassSwitch, margin(top = 8))
-        bankingAppsSummary = text(bankingPackages.size.toString() + " приложений выбрано", 11f, muted)
-            .apply { setPadding(0, dp(7), 0, dp(7)) }
+        bankingAppsSummary = text(
+            "Автоматически найдено: " + bankingPackages.size + " установленных банковских приложений",
+            11f, muted
+        ).apply { setPadding(0, dp(7), 0, 0) }
         bankingCard.addView(bankingAppsSummary)
-        val chooseBankingApps = button("ВЫБРАТЬ ПРИЛОЖЕНИЯ")
-        bankingCard.addView(chooseBankingApps)
-        chooseBankingApps.setOnClickListener {
-            choosePackageSet(
-                "Банковские приложения для обхода",
-                bankingPackages
-            ) {
-                bankingPackages.clear()
-                bankingPackages.addAll(it)
-                bankingAppsSummary.text = bankingPackages.size.toString() + " приложений выбрано"
-                persistSettings()
-            }
-        }
+        bankingCard.addView(text(
+            "Банковские приложения и известные банковские сайты направляются напрямую, вне VPN.",
+            10f, muted
+        ).apply { setPadding(0, dp(6), 0, 0) })
 
         val appCard = card()
         generalContent.addView(appCard, margin(bottom = 13))
@@ -504,29 +492,15 @@ class NetworkSettingsActivity : Activity() {
         tlsMaskSwitch.setOnCheckedChangeListener { _, _ ->
             if (uiReady) persistSettings()
         }
-        russianBypassSwitch.setOnCheckedChangeListener { _, checked ->
+        russianBypassSwitch.setOnCheckedChangeListener { _, _ ->
             if (!uiReady || updatingBypassUi) return@setOnCheckedChangeListener
             persistSettings()
-            if (checked && russianPackages.isEmpty()) {
-                choosePackageSet("Российские приложения для обхода", russianPackages) {
-                    russianPackages.clear()
-                    russianPackages.addAll(it)
-                    updateBypassSummaries()
-                    persistSettings()
-                }
-            }
+            updateBypassSummaries()
         }
-        bankingBypassSwitch.setOnCheckedChangeListener { _, checked ->
+        bankingBypassSwitch.setOnCheckedChangeListener { _, _ ->
             if (!uiReady || updatingBypassUi) return@setOnCheckedChangeListener
             persistSettings()
-            if (checked && bankingPackages.isEmpty()) {
-                choosePackageSet("Банковские приложения для обхода", bankingPackages) {
-                    bankingPackages.clear()
-                    bankingPackages.addAll(it)
-                    updateBypassSummaries()
-                    persistSettings()
-                }
-            }
+            updateBypassSummaries()
         }
         dnsInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -848,23 +822,12 @@ class NetworkSettingsActivity : Activity() {
     }
 
     private fun chooseApplications() {
-        val apps = InstalledAppsLoader.load(this)
-        if (apps.isEmpty()) {
-            Toast.makeText(this, "Не найдено приложений с иконкой запуска", Toast.LENGTH_LONG).show()
-            return
+        AppPickerDialog.show(this, selectedPackages) { saved ->
+            selectedPackages.clear()
+            selectedPackages.addAll(saved)
+            selectedAppsText.text = "${selectedPackages.size} приложений выбрано"
+            persistSettings()
         }
-        val checked = BooleanArray(apps.size) { apps[it].packageName in selectedPackages }
-        val names = apps.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Приложения для маршрутизации")
-            .setMultiChoiceItems(names, checked) { _, which, isChecked ->
-                val packageName = apps[which].packageName
-                if (isChecked) selectedPackages.add(packageName) else selectedPackages.remove(packageName)
-                selectedAppsText.text = "${selectedPackages.size} приложений выбрано"
-                persistSettings()
-            }
-            .setPositiveButton("ГОТОВО", null)
-            .show()
     }
 
     private fun chooseMode(current: RoutingMode, onSelected: (RoutingMode) -> Unit) {
@@ -907,6 +870,9 @@ class NetworkSettingsActivity : Activity() {
             textSize = 14f
             setTextColor(white)
             isChecked = checked
+            thumbTintList = ColorStateList.valueOf(if (checked) palette.success else muted)
+            trackTintList = ColorStateList.valueOf(killSwitchTrackTint(if (checked) palette.success else muted))
+            NovaAnimations.attachSwitch(this, muted, palette.success)
         }
 
     private fun card() = LinearLayout(this).apply {

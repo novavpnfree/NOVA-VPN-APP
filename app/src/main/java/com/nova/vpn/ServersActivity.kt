@@ -4,6 +4,9 @@ import android.app.Activity
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -21,7 +24,9 @@ class ServersActivity : Activity() {
     private var candidates: List<SavedConnection> = emptyList()
     private var ordered: List<SavedConnection> = emptyList()
     private var pingById: Map<String, Long> = emptyMap()
+    private var noResponseIds: Set<String> = emptySet()
     private var pinging = false
+    private var searchQuery = ""
     private var loadRequestId = 0
     private var visibleCount = 30
     private val pageSize = 30
@@ -32,6 +37,8 @@ class ServersActivity : Activity() {
     private lateinit var blacklistButton: Button
     private lateinit var whitelistButton: Button
     private lateinit var refreshButton: Button
+    private lateinit var autoButton: Button
+    private lateinit var searchInput: android.widget.EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,7 +79,33 @@ class ServersActivity : Activity() {
         whitelistButton = button("БЕЛЫЙ СПИСОК")
         modeRow.addView(blacklistButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(5) })
         modeRow.addView(whitelistButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(5) })
-        content.addView(modeRow, margin(bottom = 10))
+        content.addView(modeRow, margin(bottom = 9))
+
+        searchInput = android.widget.EditText(this).apply {
+            hint = "Поиск: LTE/5G · Все операторы · Европа"
+            textSize = 12.5f
+            setTextColor(palette.text)
+            setHintTextColor(palette.muted)
+            inputType = InputType.TYPE_CLASS_TEXT
+            isSingleLine = true
+            background = GradientDrawable().apply {
+                setColor(palette.panel)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), palette.border)
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+        content.addView(searchInput, margin(bottom = 10))
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = value?.toString().orEmpty()
+                visibleCount = pageSize
+                renderList()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
         blacklistButton.setOnClickListener {
             mode = SubscriptionMode.BLACKLIST
             SubscriptionManager.saveMode(this, mode)
@@ -96,11 +129,18 @@ class ServersActivity : Activity() {
         }
         countText = text("Серверов: 0", 13f, palette.muted, true)
         actionRow.addView(countText, LinearLayout.LayoutParams(0, dp(46), 1f))
-        pingButton = button("↻  ПИНГ")
+        autoButton = button("АВТО")
+        pingButton = button("ПИНГ")
         refreshButton = button("ОБНОВИТЬ")
-        actionRow.addView(pingButton, LinearLayout.LayoutParams(dp(112), dp(44)).apply { marginStart = dp(5) })
-        actionRow.addView(refreshButton, LinearLayout.LayoutParams(dp(112), dp(44)).apply { marginStart = dp(5) })
+        actionRow.addView(autoButton, LinearLayout.LayoutParams(dp(58), dp(42)).apply { marginStart = dp(3) })
+        actionRow.addView(pingButton, LinearLayout.LayoutParams(dp(66), dp(42)).apply { marginStart = dp(3) })
+        actionRow.addView(refreshButton, LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginStart = dp(3) })
         content.addView(actionRow, margin(bottom = 12))
+        autoButton.setOnClickListener {
+            ConnectionStore.select(this, null)
+            Toast.makeText(this, "Включён режим «Автовыбор».", Toast.LENGTH_SHORT).show()
+            renderList()
+        }
         pingButton.setOnClickListener { sortByPing() }
         refreshButton.setOnClickListener { refreshSubscriptions() }
 
@@ -124,6 +164,7 @@ class ServersActivity : Activity() {
         setContentView(root)
         animateButton(blacklistButton)
         animateButton(whitelistButton)
+        animateButton(autoButton)
         animateButton(pingButton)
         animateButton(refreshButton)
         animateButton(connectButton)
@@ -221,26 +262,54 @@ class ServersActivity : Activity() {
 
     private fun resetPing() {
         pingById = emptyMap()
+        noResponseIds = emptySet()
         pinging = false
+    }
+
+    private fun filteredServers(): List<SavedConnection> {
+        val query = searchQuery.trim().lowercase()
+        if (query.isBlank()) return ordered
+        val europeQuery = query == "европа" || query == "europe" || query == "🇪🇺"
+        return ordered.filter { server ->
+            val parsed = runCatching { ConnectionProfileParser.parse(server.link) }.getOrNull()
+            val haystack = listOf(
+                server.name,
+                server.source,
+                parsed?.host.orEmpty(),
+                parsed?.protocol?.displayName.orEmpty()
+            ).joinToString(" ").lowercase()
+            haystack.contains(query) ||
+                (europeQuery && server.source.contains("VLESSFORU", ignoreCase = true) &&
+                    (server.name.contains("🇪🇺") ||
+                        server.name.contains("оператор", ignoreCase = true) ||
+                        server.name.contains("lte/5g", ignoreCase = true)))
+        }
     }
 
     private fun renderList() {
         if (!::list.isInitialized) return
         list.removeAllViews()
-        countText.text = "Серверов " + mode.shortTitle + ": " + ordered.size
+        val filtered = filteredServers()
+        countText.text = "Серверов ${mode.shortTitle}: ${filtered.size}" +
+            if (searchQuery.isBlank()) "" else " · найдено"
         val selectedId = ConnectionStore.selectedId(this)
         val activeId = VpnStatus.activeConnectionId.value
-        if (ordered.isEmpty()) {
+        autoButton.text = if (selectedId == null) "✓ АВТО" else "АВТО"
+        if (filtered.isEmpty()) {
             list.addView(card().apply {
-                addView(text("Пока нет серверов в этом режиме.", 14f, palette.text, true))
-                addView(text("Нажми «Обновить», чтобы загрузить подписки.", 11f, palette.muted).apply {
-                    setPadding(0, dp(6), 0, 0)
-                })
+                addView(text(
+                    if (ordered.isEmpty()) "Пока нет серверов в этом режиме." else "По этому запросу серверы не найдены.",
+                    14f, palette.text, true
+                ))
+                addView(text(
+                    if (ordered.isEmpty()) "Нажми «Обновить», чтобы загрузить подписки." else "Попробуй «Европа», «Все операторы» или LTE/5G.",
+                    11f, palette.muted
+                ).apply { setPadding(0, dp(6), 0, 0) })
             }, margin(bottom = 9))
             return
         }
 
-        ordered.take(visibleCount).forEach { server ->
+        filtered.take(visibleCount).forEach { server ->
             val profile = runCatching { ConnectionProfileParser.parse(server.link) }.getOrNull()
             val isSelected = server.id == selectedId
             val isActive = server.id == activeId
@@ -259,15 +328,29 @@ class ServersActivity : Activity() {
             }
             titleRow.addView(text(server.name, 14f, palette.text, true),
                 LinearLayout.LayoutParams(0, -2, 1f))
-            val ping = pingById[server.id]?.let { "$it мс" }
-                ?: if (pingById.isEmpty()) "—" else "UDP / нет ответа"
-            titleRow.addView(text(ping, 11f,
-                if (server.id in pingById) palette.success else palette.muted, true))
+            val isUdp = profile?.protocol == ConnectionProtocol.HYSTERIA2 ||
+                profile?.protocol == ConnectionProtocol.TUIC
+            val unsupportedXhttp = profile is VlessProfile &&
+                profile.network?.equals("xhttp", ignoreCase = true) == true
+            val ping = when {
+                unsupportedXhttp -> "XHTTP · НЕ ПОДДЕРЖИВАЕТСЯ"
+                server.id in noResponseIds -> "НЕТ TCP · НЕДОСТУПЕН"
+                server.id in pingById -> "${pingById[server.id]} мс"
+                isUdp -> "UDP · ПИНГ НЕ ИЗМЕРЯЕТСЯ"
+                else -> "НЕ ПРОВЕРЕН"
+            }
+            titleRow.addView(text(ping, 10f,
+                if (unsupportedXhttp || server.id in noResponseIds) palette.warning
+                else if (server.id in pingById) palette.success else palette.muted,
+                true))
             row.addView(titleRow)
             row.addView(text(
-                profile?.let { it.protocol.displayName + " · " + it.host + ":" + it.port }
-                    ?: "Неподдерживаемый профиль",
-                10f, palette.muted
+                when {
+                    unsupportedXhttp -> "VLESS · XHTTP · требуется другое ядро"
+                    profile != null -> profile.protocol.displayName + " · " + profile.host + ":" + profile.port
+                    else -> "Неподдерживаемый профиль"
+                },
+                10f, if (unsupportedXhttp) palette.warning else palette.muted
             ).apply { setPadding(0, dp(5), 0, dp(2)) })
             row.addView(text(
                 when {
@@ -287,8 +370,8 @@ class ServersActivity : Activity() {
             NovaAnimations.attachPress(row)
         }
 
-        if (ordered.size > visibleCount) {
-            val remaining = ordered.size - visibleCount
+        if (filtered.size > visibleCount) {
+            val remaining = filtered.size - visibleCount
             val nextPage = button("ПОКАЗАТЬ ЕЩЁ " + minOf(pageSize, remaining) + " · ОСТАЛОСЬ " + remaining)
             nextPage.setOnClickListener {
                 visibleCount = (visibleCount + pageSize).coerceAtMost(ordered.size)
@@ -308,10 +391,10 @@ class ServersActivity : Activity() {
         executor.execute {
             val result = runCatching {
                 SubscriptionManager.pingCandidates(
-                    candidates.take(600),
-                    maxConcurrent = 14,
-                    timeoutMs = 18_000L,
-                    connectTimeoutMs = 2_000
+                    candidates,
+                    maxConcurrent = 40,
+                    timeoutMs = ((candidates.size + 39) / 40).coerceAtLeast(1) * 6_500L + 10_000L,
+                    connectTimeoutMs = 6_000
                 )
             }
             runOnUiThread {
@@ -329,12 +412,19 @@ class ServersActivity : Activity() {
 
                 val results = result.getOrThrow()
                 val rankedIds = results.mapTo(HashSet()) { it.connection.id }
+                val tcpCandidates = candidates.filter { candidate ->
+                    val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
+                    parsed != null &&
+                        parsed.protocol != ConnectionProtocol.HYSTERIA2 &&
+                        parsed.protocol != ConnectionProtocol.TUIC
+                }
+                noResponseIds = tcpCandidates.mapTo(HashSet()) { it.id } - rankedIds
                 val remaining = candidates.filterNot { it.id in rankedIds }
                 val ranked = results.map { it.connection }
                 pingById = results.associate { it.connection.id to it.latencyMs }
                 ordered = ranked + remaining
                 visibleCount = pageSize
-                countText.text = "Отвечают: " + ranked.size + " · остальные ниже"
+                countText.text = "Ответили: ${ranked.size} · TCP без ответа (порог 6000 мс): ${noResponseIds.size}"
                 renderList()
             }
         }

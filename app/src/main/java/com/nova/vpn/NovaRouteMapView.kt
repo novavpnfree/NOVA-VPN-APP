@@ -4,6 +4,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.PathMeasure
+import android.animation.ValueAnimator
 import android.util.Log
 import android.view.View
 import org.json.JSONArray
@@ -39,8 +41,17 @@ class NovaRouteMapView(context: Context) : View(context) {
     private val route = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF65E7A4.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = dp(2.5f)
+        strokeWidth = dp(3.4f)
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val routePulse = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.FILL
+    }
+    private val routePulseGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xB854E7A3.toInt()
+        style = Paint.Style.FILL
     }
     private val userGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x5571E8C7 }
     private val userDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9AF0D7.toInt() }
@@ -77,28 +88,54 @@ class NovaRouteMapView(context: Context) : View(context) {
     private var userLocation: ServerGeoLocation? = null
     private var destination: ServerGeoLocation? = null
     private var destinationPending = false
+    private var routeProgress = 0f
+    private var routeAnimator: ValueAnimator? = null
 
     fun setConnectionState(isConnected: Boolean, isConnecting: Boolean) {
         if (connected == isConnected && connecting == isConnecting) return
         connected = isConnected
         connecting = isConnecting
+        updateRouteAnimation()
         invalidate()
     }
     fun setUserLocation(location: ServerGeoLocation?) {
         if (userLocation == location) return
         userLocation = location
+        updateRouteAnimation()
         invalidate()
     }
     fun setDestination(location: ServerGeoLocation?) {
         if (destination == location && !destinationPending) return
         destination = location
         destinationPending = false
+        updateRouteAnimation()
         invalidate()
     }
     fun setDestinationPending() {
         if (destinationPending) return
         destinationPending = true
         invalidate()
+    }
+
+    private fun updateRouteAnimation() {
+        val shouldAnimate = isAttachedToWindow && userLocation != null && destination != null
+        if (!shouldAnimate) {
+            routeAnimator?.cancel()
+            routeAnimator = null
+            routeProgress = 0f
+            return
+        }
+        if (routeAnimator?.isStarted == true) return
+        routeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2_700L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            addUpdateListener {
+                routeProgress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
     }
 
     private fun executor(): ExecutorService {
@@ -256,8 +293,29 @@ class NovaRouteMapView(context: Context) : View(context) {
             val sy = top + a.second
             val ex = inset + b.first
             val ey = top + b.second
-            canvas.drawLine(sx, sy, ex, ey, routeGlow)
-            canvas.drawLine(sx, sy, ex, ey, route)
+            // Draw the complete route as a curved arc, then animate a bright pulse along it.
+            val routePath = Path().apply {
+                val dx = ex - sx
+                val dy = ey - sy
+                val arch = (abs(dx) * 0.16f + abs(dy) * 0.08f).coerceIn(dp(22f), dp(76f))
+                val control1Y = (sy + dy * 0.28f - arch).coerceAtLeast(top + dp(12f))
+                val control2Y = (sy + dy * 0.72f - arch).coerceAtLeast(top + dp(12f))
+                moveTo(sx, sy)
+                cubicTo(
+                    sx + dx * 0.28f, control1Y,
+                    sx + dx * 0.72f, control2Y,
+                    ex, ey
+                )
+            }
+            canvas.drawPath(routePath, routeGlow)
+            canvas.drawPath(routePath, route)
+
+            val measure = PathMeasure(routePath, false)
+            val position = FloatArray(2)
+            if (measure.length > 0f && measure.getPosTan(measure.length * routeProgress, position, null)) {
+                canvas.drawCircle(position[0], position[1], dp(8f), routePulseGlow)
+                canvas.drawCircle(position[0], position[1], dp(3.3f), routePulse)
+            }
             drawMarker(canvas, sx, sy, true)
             drawMarker(canvas, ex, ey, false)
             drawLabel(canvas, "ВЫ", sx, sy, bounds)
@@ -280,7 +338,7 @@ class NovaRouteMapView(context: Context) : View(context) {
         val status = when {
             failed -> "НЕ УДАЛОСЬ ЗАГРУЗИТЬ КАРТУ"
             !loaded -> "ЗАГРУЖАЮ КАРТУ МИРА…"
-            user == null -> "РАЗРЕШИ ГЕОЛОКАЦИЮ, ЧТОБЫ ПОКАЗАТЬ ТЕБЯ"
+            user == null -> "ОПРЕДЕЛЯЮ ПРИБЛИЗИТЕЛЬНОЕ МЕСТО ПО IP…"
             server == null && destinationPending -> "ОПРЕДЕЛЯЮ МЕСТОПОЛОЖЕНИЕ СЕРВЕРА…"
             server == null -> "ВЫБЕРИ СЕРВЕР, ЧТОБЫ ПОСТРОИТЬ МАРШРУТ"
             connecting -> "ПОДКЛЮЧЕНИЕ К СЕРВЕРУ…"
@@ -320,8 +378,11 @@ class NovaRouteMapView(context: Context) : View(context) {
         super.onAttachedToWindow()
         if (!loaded && !loading && !failed) startLoading()
         else if (countryPaths.isEmpty() && loaded) rebuildPathsAsync()
+        updateRouteAnimation()
     }
     override fun onDetachedFromWindow() {
+        routeAnimator?.cancel()
+        routeAnimator = null
         worker?.shutdownNow()
         worker = null
         loading = false

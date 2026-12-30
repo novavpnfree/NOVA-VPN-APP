@@ -11,9 +11,6 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.VpnService
@@ -21,7 +18,6 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.CancellationSignal
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -36,8 +32,6 @@ import android.widget.Switch
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.Executor
-import java.util.function.Consumer
 
 class MainActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
@@ -61,11 +55,8 @@ class MainActivity : Activity() {
     private var geoLookupConnectionId: String? = null
     private var geoLookupInProgressId: String? = null
     private var geoLookupRetryAfterMs = 0L
-    private var deviceLocationManager: LocationManager? = null
-    private var deviceLocationListener: LocationListener? = null
-    private var locationCancellationSignal: CancellationSignal? = null
-    private var locationRequestInFlight = false
-    private var lastDeviceLocationTime = 0L
+    private var userGeoLookupInFlight = false
+    private var lastUserGeoLookupMs = 0L
     private var userLocationGeo: ServerGeoLocation? = null
     private var connectionPulse: AnimatorSet? = null
     private var idlePulse: AnimatorSet? = null
@@ -94,7 +85,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val USER_LOCATION_PERMISSION_REQUEST = 703
         private const val MAX_RANK_CANDIDATES = 420
         private const val VPN_START_TIMEOUT_MS = 18_000L
     }
@@ -109,8 +99,7 @@ class MainActivity : Activity() {
         updateNodeCount()
         handler.post(statusTicker)
         requestBackgroundOperationAccess()
-        if (hasLocationPermission()) locateUserNow()
-        else updateLocationHint("ГЕОЛОКАЦИЯ НЕ ВКЛЮЧЕНА · НАЖМИ, ЧТОБЫ ПОКАЗАТЬ ТВОЁ МЕСТО")
+        requestUserLocationGeo(force = false)
         if (SubscriptionManager.lastRefresh(this) == 0L ||
             System.currentTimeMillis() - SubscriptionManager.lastRefresh(this) > 55 * 60 * 1000L
         ) {
@@ -209,13 +198,13 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
-            setOnClickListener { requestUserLocationAccess() }
+            setOnClickListener { requestUserLocationGeo(force = true) }
         }
         mapPanel.addView(locationHintText)
         page.addView(mapPanel, marginParams(bottom = 11))
 
         connectButton = createConnectControl()
-        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(76)).apply {
+        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(80)).apply {
             leftMargin = dp(10)
             rightMargin = dp(10)
             bottomMargin = dp(11)
@@ -399,7 +388,7 @@ class MainActivity : Activity() {
         if (intent != null) {
             startActivityForResult(intent, VPN_PERMISSION_REQUEST)
         } else {
-            connectAutomatically()
+            connectAutomatically(ConnectionStore.selectedId(this))
         }
     }
 
@@ -407,25 +396,29 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == VPN_PERMISSION_REQUEST) {
-            if (resultCode == RESULT_OK) connectAutomatically()
+            if (resultCode == RESULT_OK) connectAutomatically(ConnectionStore.selectedId(this))
             else setDetails("Разрешение Android на VPN не получено.")
         }
     }
 
-    private fun connectAutomatically() {
+    private fun connectAutomatically(manualConnectionId: String? = null) {
         if (busy) return
         val selectedMode = SubscriptionManager.loadMode(this)
+        val manual = !manualConnectionId.isNullOrBlank()
         busy = true
-        selectingAutomatically = true
+        selectingAutomatically = !manual
         cancelRequested = false
         setButtonsEnabled(false)
-        setState("Подбираю сервер…")
-        setDetails("Проверяю доступность подписочных узлов.")
+        setState(if (manual) "Подключаю выбранный сервер…" else "Подбираю сервер…")
+        setDetails(
+            if (manual) "Проверяю только выбранный сервер. Автопереключения не будет."
+            else "Проверяю доступность серверов для автоматического выбора."
+        )
         updateStatus()
 
         executor.execute {
             try {
-                var candidates = ConnectionStore.loadSubscriptionCandidates(this, selectedMode)
+                var candidates = ConnectionStore.loadSubscriptionCandidates(applicationContext, selectedMode)
                 if (candidates.isEmpty()) {
                     val waitedForRefresh = refreshingSubscriptions
                     if (waitedForRefresh) {
@@ -433,72 +426,107 @@ class MainActivity : Activity() {
                         while (refreshingSubscriptions && !cancelRequested &&
                             System.currentTimeMillis() < deadline
                         ) Thread.sleep(200L)
-                        candidates = ConnectionStore.loadSubscriptionCandidates(this, selectedMode)
+                        candidates = ConnectionStore.loadSubscriptionCandidates(applicationContext, selectedMode)
                     } else {
-                        val refresh = SubscriptionManager.refresh(this, selectedMode)
-                        candidates = ConnectionStore.loadSubscriptionCandidates(this, selectedMode)
+                        val refresh = SubscriptionManager.refresh(applicationContext, selectedMode)
+                        candidates = ConnectionStore.loadSubscriptionCandidates(applicationContext, selectedMode)
                         publish("Добавлено серверов: ${refresh.added}.")
                     }
                 }
-                val candidatePool = spreadCandidates(candidates)
-                // Probe a whole wave of servers concurrently. TCP-only pings are used
-                // for ordering; UDP-only Hysteria2/TUIC nodes remain available as fallbacks.
-                val pingResults = SubscriptionManager.pingCandidates(
-                    candidatePool.take(MAX_RANK_CANDIDATES),
-                    maxConcurrent = 10,
-                    timeoutMs = 4_500L,
-                    connectTimeoutMs = 1_500
-                )
-                val latencyById = pingResults.associate { it.connection.id to it.latencyMs }
-                val lastSuccessfulId = ConnectionStore.lastSuccessfulId(this)
-                val fastestLatency = pingResults.firstOrNull()?.latencyMs ?: Long.MAX_VALUE
-                val rememberedPing = pingResults.firstOrNull {
-                    it.connection.id == lastSuccessfulId
-                }
-                val preferredPings = if (
-                    rememberedPing != null &&
-                    rememberedPing.latencyMs <= fastestLatency + 100L
-                ) {
-                    listOf(rememberedPing) + pingResults.filterNot {
-                        it.connection.id == rememberedPing.connection.id
-                    }
-                } else {
-                    pingResults
-                }
-                val ranked = preferredPings.map { it.connection }
-                val rankedIds = ranked.mapTo(HashSet()) { it.id }
-                // Preserve nodes that did not answer a TCP ping: some UDP servers
-                // cannot be judged by a TCP port check but may still establish a tunnel.
-                val fallback = candidatePool.filterNot { it.id in rankedIds }
-                val rememberedFallback = fallback.firstOrNull { it.id == lastSuccessfulId }
-                val automaticOrder = ranked +
-                    listOfNotNull(rememberedFallback) +
-                    fallback.filterNot { it.id == rememberedFallback?.id }
-                val preferredId = ConnectionStore.selectedId(this)
-                val preferredServer = candidatePool.firstOrNull { it.id == preferredId }
-                val ordered = if (preferredServer != null) {
-                    listOf(preferredServer) + automaticOrder.filterNot { it.id == preferredServer.id }
-                } else {
-                    automaticOrder
+                if (cancelRequested) return@execute
+
+                val selected = if (manual) candidates.firstOrNull { it.id == manualConnectionId } else null
+                if (manual && selected == null) {
+                    publish("Выбранный сервер не найден в режиме ${selectedMode.shortTitle}. Выбери другой или нажми «Автовыбор».")
+                    return@execute
                 }
 
-                publish(
-                    "Мягкая проверка: ${pingResults.size} ответивших узлов из ${candidatePool.size}. " +
-                        "Пинг только задаёт порядок — остальные серверы тоже будут проверены."
+                val candidatePool = if (manual) listOf(selected!!) else spreadCandidates(candidates)
+                val probePool = if (manual) candidatePool else candidatePool.take(MAX_RANK_CANDIDATES)
+                val probeTimeout = if (manual) 6_500L else {
+                    ((probePool.size + 39) / 40).coerceAtLeast(1) * 6_500L + 6_000L
+                }
+                val pingResults = SubscriptionManager.pingCandidates(
+                    probePool,
+                    maxConcurrent = if (manual) 1 else 40,
+                    timeoutMs = probeTimeout,
+                    connectTimeoutMs = 6_000
                 )
+                val latencyById = pingResults.associate { it.connection.id to it.latencyMs }
+
+                val ordered: List<SavedConnection> = if (manual) {
+                    val parsed = runCatching {
+                        ConnectionProfileParser.parse(selected!!.link)
+                    }.getOrElse {
+                        publish("Ссылка выбранного сервера повреждена. Авто не запускаю.")
+                        return@execute
+                    }
+                    if (parsed is VlessProfile && parsed.network?.equals("xhttp", ignoreCase = true) == true) {
+                        publish("Этот узел использует XHTTP, который текущая версия ядра NOVA не поддерживает.")
+                        return@execute
+                    }
+                    val isUdp = parsed.protocol == ConnectionProtocol.HYSTERIA2 ||
+                        parsed.protocol == ConnectionProtocol.TUIC
+                    if (!isUdp && selected!!.id !in latencyById) {
+                        publish("Выбранный сервер не прошёл TCP-проверку (порог 6000 мс). Другой сервер автоматически не включаю.")
+                        return@execute
+                    }
+                    listOf(selected!!)
+                } else {
+                    val ranked = pingResults.map { it.connection }
+                    val rankedIds = ranked.mapTo(HashSet()) { it.id }
+                    val tcpCandidates = probePool.filter { candidate ->
+                        val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
+                        parsed != null &&
+                            parsed.protocol != ConnectionProtocol.HYSTERIA2 &&
+                            parsed.protocol != ConnectionProtocol.TUIC
+                    }
+                    val timedOutIds = tcpCandidates.mapTo(HashSet()) { it.id } - rankedIds
+                    val udpIds = probePool.filter { candidate ->
+                        val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
+                        parsed?.protocol == ConnectionProtocol.HYSTERIA2 ||
+                            parsed?.protocol == ConnectionProtocol.TUIC
+                    }.mapTo(HashSet()) { it.id }
+                    val probedIds = probePool.mapTo(HashSet()) { it.id }
+                    val untestedIds = candidatePool.mapTo(HashSet()) { it.id } - probedIds
+                    val rememberedId = ConnectionStore.lastSuccessfulId(this)
+                    val remembered = candidatePool.firstOrNull {
+                        it.id == rememberedId && it.id !in timedOutIds
+                    }
+                    val fallback = candidatePool.filter {
+                        it.id !in rankedIds &&
+                            it.id !in timedOutIds &&
+                            (it.id in udpIds || it.id in untestedIds)
+                    }
+                    ranked + listOfNotNull(remembered) +
+                        fallback.filterNot { it.id == remembered?.id }
+                }
+
                 if (ordered.isEmpty()) {
                     publish("Нет доступных серверов")
                     return@execute
+                }
+                if (!manual) {
+                    publish(
+                        "Автопроверка: ответили ${pingResults.size} узлов. " +
+                            "TCP без ответа при пороге 6000 мс исключены; UDP и ещё не проверенные узлы сохранены."
+                    )
                 }
 
                 var connected = false
                 for ((index, candidate) in ordered.withIndex()) {
                     if (cancelRequested) break
-                    publish("Автопроверка узла ${index + 1}/${ordered.size}…")
+                    publish(
+                        if (manual) "Подключаю выбранный сервер…"
+                        else "Автопроверка узла ${index + 1}/${ordered.size}…"
+                    )
                     val config = try {
-                        val profile = ConnectionProfileParser.parse(candidate.link)
+                        val parsed = ConnectionProfileParser.parse(candidate.link)
+                        if (parsed is VlessProfile && parsed.network?.equals("xhttp", ignoreCase = true) == true) {
+                            continue
+                        }
                         val rawConfig = ConnectionConfigBuilder.build(
-                            profile,
+                            parsed,
                             RoutingSettingsStore.load(this)
                         )
                         val networkConfig = NetworkConfigTransformer.apply(
@@ -509,13 +537,22 @@ class MainActivity : Activity() {
                             networkConfig,
                             ConnectionPreferencesStore.load(this)
                         )
-                    } catch (_: Exception) {
+                    } catch (error: Exception) {
+                        if (manual) {
+                            publish("Выбранный сервер не поддерживается: ${error.message ?: "ошибка конфигурации"}. Авто не запускаю.")
+                            return@execute
+                        }
                         continue
                     }
-                    if (LibboxValidator.validate(config).isFailure) continue
+                    if (LibboxValidator.validate(config).isFailure) {
+                        if (manual) {
+                            publish("Конфигурация выбранного сервера не прошла проверку. Другой сервер не включаю.")
+                            return@execute
+                        }
+                        continue
+                    }
                     if (cancelRequested) break
 
-                    // Do not let a previous attempt's CONNECTED state leak into this one.
                     val alreadyBlocking = KillSwitchManager.isBlocking(this) &&
                         VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
                     if (!alreadyBlocking && (
@@ -525,6 +562,7 @@ class MainActivity : Activity() {
                         AutoVlessVpnService.stop(this)
                         if (!waitForVpnStopped(12_000L)) {
                             publish("Ожидаю остановки предыдущего подключения…")
+                            if (manual) return@execute
                             continue
                         }
                     }
@@ -533,6 +571,10 @@ class MainActivity : Activity() {
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
                         AutoVlessVpnService.stop(this)
                         if (!cancelRequested) waitForVpnStopped(12_000L)
+                        if (manual) {
+                            publish("Выбранный сервер не запустил VPN-туннель. Авто не запускаю.")
+                            return@execute
+                        }
                         continue
                     }
                     if (cancelRequested) {
@@ -540,7 +582,10 @@ class MainActivity : Activity() {
                         break
                     }
 
-                    val probe = TunnelConnectivityChecker.check(isCancelled = { cancelRequested }, throughProxy = true)
+                    val probe = TunnelConnectivityChecker.check(
+                        isCancelled = { cancelRequested },
+                        throughProxy = true
+                    )
                     if (probe.ready) {
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)
@@ -550,7 +595,7 @@ class MainActivity : Activity() {
                         ConnectionStore.rememberSuccessful(this, candidate.id)
                         connected = true
                         val pingLabel = latencyById[candidate.id]?.let { "пинг $it мс" }
-                            ?: "UDP-узел / TCP-пинг недоступен"
+                            ?: "UDP / TCP-пинг не измеряется"
                         publish(
                             "Подключено · $pingLabel · интернет и Telegram проверены " +
                                 "(${probe.elapsedMs} мс)"
@@ -559,25 +604,31 @@ class MainActivity : Activity() {
                     }
 
                     val failedService = when {
-                        !probe.internetAvailable && !probe.telegramAvailable ->
-                            "интернет и Telegram"
+                        !probe.internetAvailable && !probe.telegramAvailable -> "интернет и Telegram"
                         !probe.internetAvailable -> "интернет"
                         else -> "Telegram"
                     }
-                    publish("Узел не прошёл проверку ($failedService), проверяю следующий…")
+                    publish(
+                        if (manual) {
+                            "Выбранный сервер не прошёл проверку: $failedService. Авто не запускаю."
+                        } else {
+                            "Узел не прошёл проверку ($failedService), проверяю следующий…"
+                        }
+                    )
                     AutoVlessVpnService.stop(this)
                     if (!cancelRequested) waitForVpnStopped(12_000L)
+                    if (manual) return@execute
                 }
 
                 if (cancelRequested) {
                     AutoVlessVpnService.stop(this)
-                    publish("Подбор остановлен")
-                } else if (!connected) {
-                    publish("Подключение не удалось. Обновите подписки и попробуйте снова.")
+                    publish("Подключение остановлено")
+                } else if (!connected && !manual) {
+                    publish("Подключение не удалось. Обнови подписки и попробуй снова.")
                     AutoVlessVpnService.stop(this)
                 }
-            } catch (e: Exception) {
-                publish("Ошибка: ${e.message ?: e.javaClass.simpleName}")
+            } catch (error: Exception) {
+                publish("Ошибка: ${error.message ?: error.javaClass.simpleName}")
             } finally {
                 finishBusy()
             }
@@ -762,12 +813,6 @@ class MainActivity : Activity() {
                 repeatMode = ObjectAnimator.REVERSE
                 this.interpolator = interpolator
             }
-            val tilt = ObjectAnimator.ofFloat(connectButton, View.ROTATION, -0.25f, 0.25f).apply {
-                duration = 2_000L
-                repeatCount = ObjectAnimator.INFINITE
-                repeatMode = ObjectAnimator.REVERSE
-                this.interpolator = interpolator
-            }
             val glow = ObjectAnimator.ofFloat(connectButton, View.TRANSLATION_Z, dp(6).toFloat(), dp(12).toFloat()).apply {
                 duration = 720L
                 repeatCount = ObjectAnimator.INFINITE
@@ -775,7 +820,7 @@ class MainActivity : Activity() {
                 this.interpolator = interpolator
             }
             connectionPulse = AnimatorSet().apply {
-                playTogether(scaleX, scaleY, labelAlpha, tilt, glow)
+                playTogether(scaleX, scaleY, labelAlpha, glow)
                 start()
             }
         } else {
@@ -888,12 +933,8 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        when (requestCode) {
-            USER_LOCATION_PERMISSION_REQUEST -> {
-                if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) locateUserNow()
-                else updateLocationHint("ГЕОЛОКАЦИЯ ЗАПРЕЩЕНА · НАЖМИ, ЧТОБЫ ПОВТОРИТЬ")
-            }
-            702 -> handler.postDelayed({
+        if (requestCode == 702) {
+            handler.postDelayed({
                 BackgroundAccessHelper.requestBatteryExemption(this)
             }, 500L)
         }
@@ -1118,116 +1159,53 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun hasLocationPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun requestUserLocationGeo(force: Boolean) {
+        if (userGeoLookupInFlight || isFinishing || isDestroyed) return
 
-    private fun requestUserLocationAccess() {
-        if (hasLocationPermission()) {
-            locateUserNow()
-            return
-        }
-        requestPermissions(
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-            USER_LOCATION_PERMISSION_REQUEST
-        )
-    }
-
-    private fun updateLocationHint(message: String) {
-        if (::locationHintText.isInitialized) locationHintText.text = message
-    }
-
-    private fun locateUserNow() {
-        if (!hasLocationPermission() || locationRequestInFlight || isFinishing || isDestroyed) return
-        val manager = getSystemService(LOCATION_SERVICE) as LocationManager
-        deviceLocationManager = manager
-        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
-
-        var recent: Location? = null
-        for (provider in providers) {
-            val candidate = runCatching { manager.getLastKnownLocation(provider) }.getOrNull() ?: continue
-            val age = System.currentTimeMillis() - candidate.time
-            if (age in 0..(6L * 60L * 60L * 1000L) && (recent == null || candidate.time > recent.time)) recent = candidate
-        }
-        recent?.let(::applyDeviceLocation)
-        if (providers.isEmpty()) {
-            updateLocationHint("ВКЛЮЧИ ГЕОЛОКАЦИЮ В НАСТРОЙКАХ ANDROID")
-            return
-        }
-        locationRequestInFlight = true
-        updateLocationHint(if (userLocationGeo == null) "ОПРЕДЕЛЯЮ ТВОЁ МЕСТОПОЛОЖЕНИЕ…" else "ОБНОВЛЯЮ ТВОЁ МЕСТОПОЛОЖЕНИЕ…")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) requestCurrentLocation(manager, providers, 0)
-        else requestLegacyLocation(manager, providers)
-    }
-
-    private fun requestCurrentLocation(manager: LocationManager, providers: List<String>, index: Int) {
-        if (index >= providers.size || isFinishing || isDestroyed) {
-            locationRequestInFlight = false
-            updateLocationHint(if (userLocationGeo == null) "НЕ УДАЛОСЬ ПОЛУЧИТЬ GPS · НАЖМИ, ЧТОБЫ ПОВТОРИТЬ" else "МЕСТОПОЛОЖЕНИЕ ОПРЕДЕЛЕНО · ОБНОВИТЬ")
-            return
-        }
-        val signal = CancellationSignal()
-        locationCancellationSignal?.cancel()
-        locationCancellationSignal = signal
-        try {
-            manager.getCurrentLocation(
-                providers[index],
-                signal,
-                Executor { handler.post(it) },
-                Consumer<Location?> { location ->
-                    if (isFinishing || isDestroyed) return@Consumer
-                    if (location != null) {
-                        locationRequestInFlight = false
-                        locationCancellationSignal = null
-                        applyDeviceLocation(location)
-                    } else requestCurrentLocation(manager, providers, index + 1)
-                }
-            )
-        } catch (_: SecurityException) {
-            locationRequestInFlight = false
-            updateLocationHint("НЕТ РАЗРЕШЕНИЯ НА ГЕОЛОКАЦИЮ · НАЖМИ ДЛЯ ПОВТОРА")
-        } catch (_: RuntimeException) {
-            requestCurrentLocation(manager, providers, index + 1)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun requestLegacyLocation(manager: LocationManager, providers: List<String>) {
-        val listener = object : LocationListener {
-            override fun onLocationChanged(location: Location) {
-                locationRequestInFlight = false
-                runCatching { manager.removeUpdates(this) }
-                deviceLocationListener = null
-                applyDeviceLocation(location)
+        val cached = ServerLocationLookup.cachedUserLocation(applicationContext)
+        if (cached != null && userLocationGeo == null) {
+            userLocationGeo = cached
+            if (::routeMapView.isInitialized) {
+                routeMapView.setUserLocation(cached)
+                updateRouteMap()
             }
-            override fun onProviderEnabled(provider: String) = Unit
-            override fun onProviderDisabled(provider: String) = Unit
-            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+            updateLocationHint("ПРИБЛИЗИТЕЛЬНЫЙ РЕГИОН ДО VPN · ${cached.country}")
         }
-        deviceLocationListener = listener
-        try {
-            providers.forEach { manager.requestLocationUpdates(it, 1_000L, 0f, listener, Looper.getMainLooper()) }
-        } catch (_: SecurityException) {
-            locationRequestInFlight = false
-            deviceLocationListener = null
-            updateLocationHint("НЕТ РАЗРЕШЕНИЯ НА ГЕОЛОКАЦИЮ · НАЖМИ ДЛЯ ПОВТОРА")
-        } catch (_: RuntimeException) {
-            locationRequestInFlight = false
-            deviceLocationListener = null
-            updateLocationHint("НЕ УДАЛОСЬ ПОЛУЧИТЬ GPS · НАЖМИ ДЛЯ ПОВТОРА")
-        }
-    }
 
-    private fun applyDeviceLocation(location: Location) {
-        if (!location.latitude.isFinite() || !location.longitude.isFinite() || location.time < lastDeviceLocationTime) return
-        lastDeviceLocationTime = location.time
-        userLocationGeo = ServerGeoLocation("ВАШЕ МЕСТО", "ME", location.latitude, location.longitude)
-        if (::routeMapView.isInitialized) {
-            routeMapView.setUserLocation(userLocationGeo)
-            updateRouteMap()
+        if (!force && cached != null) return
+        if (!force && System.currentTimeMillis() - lastUserGeoLookupMs < 60_000L) return
+
+        val vpnActive = VpnStatus.state.value == VpnConnectionState.CONNECTED ||
+            VpnStatus.state.value == VpnConnectionState.CONNECTING ||
+            VpnStatus.state.value == VpnConnectionState.VERIFYING
+        if (vpnActive) {
+            updateLocationHint(
+                if (cached != null) "ПОКАЗЫВАЮ СОХРАНЁННЫЙ РЕГИОН ДО VPN · ОБНОВИ ПОСЛЕ ОТКЛЮЧЕНИЯ"
+                else "IP-ЛОКАЦИЯ ПОКАЖЕТ VPN-СЕРВЕР · ОТКЛЮЧИ VPN ДЛЯ ОПРЕДЕЛЕНИЯ РЕГИОНА"
+            )
+            return
         }
-        updateLocationHint("ТВОЁ МЕСТОПОЖЕНИЕ ПОКАЗАНО НА КАРТЕ · ОБНОВИТЬ")
+
+        userGeoLookupInFlight = true
+        lastUserGeoLookupMs = System.currentTimeMillis()
+        updateLocationHint("ОПРЕДЕЛЯЮ ПРИМЕРНЫЙ РЕГИОН ПО IP…")
+        geoExecutor.execute {
+            val result = ServerLocationLookup.lookupUser(applicationContext, forceRefresh = true)
+            runOnUiThread {
+                userGeoLookupInFlight = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result != null) {
+                    userLocationGeo = result
+                    if (::routeMapView.isInitialized) {
+                        routeMapView.setUserLocation(result)
+                        updateRouteMap()
+                    }
+                    updateLocationHint("ПРИМЕРНОЕ МЕСТО ПО IP · ${result.country} · ОБНОВИТЬ")
+                } else {
+                    updateLocationHint("НЕ УДАЛОСЬ ОПРЕДЕЛИТЬ РЕГИОН ПО IP · ПОВТОРИТЬ")
+                }
+            }
+        }
     }
 
     private val statusTicker = object : Runnable {
@@ -1291,11 +1269,11 @@ class MainActivity : Activity() {
         }
         powerRing.addView(
             NovaIconView(this, NovaIconKind.POWER, 0xFFF0EAFF.toInt()),
-            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
         )
         content.addView(
             powerRing,
-            LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(13) }
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) }
         )
 
         val textColumn = LinearLayout(this).apply {
@@ -1304,8 +1282,8 @@ class MainActivity : Activity() {
         }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 14f
-            letterSpacing = 0.025f
+            textSize = 15.5f
+            letterSpacing = 0.015f
             gravity = Gravity.START
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1392,7 +1370,7 @@ class MainActivity : Activity() {
         }
         modeSwitch.setSelectedMode(SubscriptionManager.loadMode(this), animated = true)
         updateNodeCount(force = connectionSnapshotMode == SubscriptionManager.loadMode(this))
-        if (hasLocationPermission() && userLocationGeo == null) locateUserNow()
+        if (userLocationGeo == null) requestUserLocationGeo(force = false)
         startAmbientAnimations()
         if (::connectButton.isInitialized) updateConnectionAnimation()
     }
@@ -1401,11 +1379,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(statusTicker)
         stopAmbientAnimations()
         executor.shutdownNow()
-        locationCancellationSignal?.cancel()
-        locationCancellationSignal = null
-        deviceLocationListener?.let { runCatching { deviceLocationManager?.removeUpdates(it) } }
-        deviceLocationListener = null
-        locationRequestInFlight = false
+        userGeoLookupInFlight = false
         geoExecutor.shutdownNow()
         connectionSnapshotRequestId++
         connectionSnapshotExecutor.shutdownNow()

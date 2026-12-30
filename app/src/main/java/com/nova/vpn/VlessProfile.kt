@@ -91,7 +91,7 @@ data class VlessProfile(
                 shortId = params["sid"],
                 serverName = params["sni"],
                 spiderX = params["spx"],
-                network = params["type"],
+                network = params["type"]?.trim()?.lowercase()?.let { if (it == "raw") "tcp" else it },
                 transportHost = params["host"],
                 path = params["path"],
                 serviceName = params["serviceName"],
