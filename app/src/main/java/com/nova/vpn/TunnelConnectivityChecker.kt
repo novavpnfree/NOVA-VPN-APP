@@ -25,20 +25,22 @@ object TunnelConnectivityChecker {
     private data class Probe(
         val url: String,
         val telegram: Boolean,
-        val requireNoContent: Boolean = false
+        val requireNoContent: Boolean = false,
+        val acceptClientErrors: Boolean = false
     )
 
     private val probes = listOf(
         Probe("https://cp.cloudflare.com/generate_204", telegram = false, requireNoContent = true),
         Probe("https://connectivitycheck.gstatic.com/generate_204", telegram = false, requireNoContent = true),
-        Probe("https://telegram.org/", telegram = true),
-        Probe("https://t.me/", telegram = true)
+        Probe("https://telegram.org/", telegram = true, acceptClientErrors = true),
+        Probe("https://t.me/", telegram = true, acceptClientErrors = true),
+        Probe("https://api.telegram.org/", telegram = true, acceptClientErrors = true)
     )
 
     fun check(
         isCancelled: () -> Boolean = { false },
         throughProxy: Boolean = true,
-        timeoutMs: Long = 9_000L
+        timeoutMs: Long = 7_000L
     ): TunnelConnectivityResult {
         val startedAt = System.nanoTime()
         val deadline = startedAt + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
@@ -46,9 +48,7 @@ object TunnelConnectivityChecker {
         val completion = ExecutorCompletionService<Pair<Boolean, Boolean>>(pool)
         val futures = try {
             probes.map { probe ->
-                completion.submit(Callable {
-                    probe.telegram to request(probe, throughProxy)
-                })
+                completion.submit(Callable { probe.telegram to request(probe, throughProxy) })
             }
         } catch (_: Exception) {
             pool.shutdownNow()
@@ -59,42 +59,19 @@ object TunnelConnectivityChecker {
         var telegramAvailable = false
         try {
             repeat(probes.size) {
-                if (isCancelled()) {
-                    return TunnelConnectivityResult(
-                        internetAvailable,
-                        telegramAvailable,
-                        elapsedMs(startedAt)
-                    )
-                }
+                if (isCancelled()) return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
                 val remaining = deadline - System.nanoTime()
-                if (remaining <= 0L) {
-                    return TunnelConnectivityResult(
-                        internetAvailable,
-                        telegramAvailable,
-                        elapsedMs(startedAt)
-                    )
-                }
+                if (remaining <= 0L) return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS)
-                    ?: return TunnelConnectivityResult(
-                        internetAvailable,
-                        telegramAvailable,
-                        elapsedMs(startedAt)
-                    )
+                    ?: return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
                 val outcome = runCatching { future.get() }.getOrNull() ?: return@repeat
-                if (outcome.first) {
-                    telegramAvailable = telegramAvailable || outcome.second
-                } else {
-                    internetAvailable = internetAvailable || outcome.second
-                }
+                if (outcome.first) telegramAvailable = telegramAvailable || outcome.second
+                else internetAvailable = internetAvailable || outcome.second
                 if (internetAvailable && telegramAvailable) {
                     return TunnelConnectivityResult(true, true, elapsedMs(startedAt))
                 }
             }
-            return TunnelConnectivityResult(
-                internetAvailable,
-                telegramAvailable,
-                elapsedMs(startedAt)
-            )
+            return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
         } finally {
             futures.forEach { if (!it.isDone) it.cancel(true) }
             pool.shutdownNow()
@@ -106,26 +83,24 @@ object TunnelConnectivityChecker {
         return try {
             val url = URL(probe.url)
             connection = (if (throughProxy) {
-                url.openConnection(
-                    Proxy(
-                        Proxy.Type.SOCKS,
-                        InetSocketAddress(PROXY_HOST, PROXY_PORT)
-                    )
-                )
+                url.openConnection(Proxy(Proxy.Type.SOCKS, InetSocketAddress(PROXY_HOST, PROXY_PORT)))
             } else {
                 url.openConnection(Proxy.NO_PROXY)
             } as HttpURLConnection).apply {
-                connectTimeout = 4_000
-                readTimeout = 4_000
+                connectTimeout = 2_500
+                readTimeout = 2_500
                 requestMethod = "GET"
                 instanceFollowRedirects = true
                 useCaches = false
-                setRequestProperty("User-Agent", "NOVA-VPN-Android/0.2")
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+                setRequestProperty("User-Agent", "NOVA-VPN-Android/0.4")
+                setRequestProperty("Accept", "text/html,application/json,*/*")
             }
             val code = connection.responseCode
-            if (probe.requireNoContent) code == HttpURLConnection.HTTP_NO_CONTENT
-            else code in 200..399
+            when {
+                probe.requireNoContent -> code == HttpURLConnection.HTTP_NO_CONTENT
+                probe.acceptClientErrors -> code in 200..499
+                else -> code in 200..399
+            }
         } catch (_: Exception) {
             false
         } finally {

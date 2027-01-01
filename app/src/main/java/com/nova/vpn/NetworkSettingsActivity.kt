@@ -1116,7 +1116,9 @@ class NetworkSettingsActivity : Activity() {
             setTextColor(white)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = 0.015f
-            background = NovaGlass.button(this@NetworkSettingsActivity, palette, 13f)
+            backgroundTintList = null
+        backgroundTintMode = null
+        background = NovaGlass.button(this@NetworkSettingsActivity, palette, 13f)
             foreground = NovaGlass.rippleMask(this@NetworkSettingsActivity, palette, 13f)
             minHeight = dp(46)
             stateListAnimator = null

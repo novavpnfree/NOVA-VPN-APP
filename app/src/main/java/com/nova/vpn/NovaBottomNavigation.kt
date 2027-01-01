@@ -64,12 +64,9 @@ object NovaBottomNavigation {
                 animateTabIcon(icon, tab, activity)
                 if (selected) {
                     item.animate().cancel()
-                    item.animate().translationY(-dp(activity, 2).toFloat()).scaleX(1.02f).scaleY(1.02f)
-                        .setDuration(120L)
-                        .withEndAction {
-                            item.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(150L)
-                                .setInterpolator(android.view.animation.OvershootInterpolator(0.75f)).start()
-                        }.start()
+                    item.animate().alpha(0.82f).setDuration(70L).withEndAction {
+                        item.animate().alpha(1f).setDuration(130L).start()
+                    }.start()
                     return@setOnClickListener
                 }
 
@@ -78,7 +75,7 @@ object NovaBottomNavigation {
                     NovaTab.SERVERS -> ServersActivity::class.java
                     NovaTab.SETTINGS -> NetworkSettingsActivity::class.java
                 }
-                item.postDelayed({
+                run {
                     try {
                         val intent = Intent(activity, target).addFlags(
                             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -98,7 +95,7 @@ object NovaBottomNavigation {
                             Toast.LENGTH_LONG
                         ).show()
                     }
-                }, 160L)
+                }
             }
             NovaAnimations.attachPress(item)
             bar.addView(item)
@@ -195,7 +192,7 @@ object NovaAnimations {
                     target.animate().cancel()
                     target.animate()
                         .translationY(1.5f * density)
-                        .scaleX(0.985f).scaleY(0.985f)
+                        .alpha(0.88f)
                         .setDuration(75L)
                         .setInterpolator(android.view.animation.DecelerateInterpolator())
                         .start()
@@ -203,11 +200,11 @@ object NovaAnimations {
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                     target.animate().cancel()
                     target.animate()
-                        .translationY(-2f * density)
-                        .scaleX(1f).scaleY(1f)
-                        .setDuration(135L)
-                        .setInterpolator(android.view.animation.OvershootInterpolator(0.75f))
-                        .withEndAction { target.animate().translationY(0f).setDuration(115L).start() }
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setDuration(150L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator())
+                        .start()
                         .start()
                 }
             }

@@ -1,9 +1,12 @@
 package com.nova.vpn
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.text.InputType
@@ -20,6 +23,8 @@ import java.util.concurrent.Executors
 class ServersActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
     private val executor = Executors.newSingleThreadExecutor()
+    private val searchHandler = Handler(Looper.getMainLooper())
+    private var searchRenderTask: Runnable? = null
     private var mode: SubscriptionMode = SubscriptionMode.BLACKLIST
     private var candidates: List<SavedConnection> = emptyList()
     private var ordered: List<SavedConnection> = emptyList()
@@ -30,11 +35,12 @@ class ServersActivity : Activity() {
     private var searchQuery = ""
     private var loadRequestId = 0
     private var visibleCount = 30
-    private val pageSize = 30
+    private val pageSize = 20
 
     private lateinit var list: LinearLayout
     private lateinit var countText: TextView
     private lateinit var pingButton: Button
+    private lateinit var vpnCheckButton: Button
     private lateinit var blacklistButton: Button
     private lateinit var whitelistButton: Button
     private lateinit var refreshButton: Button
@@ -57,7 +63,6 @@ class ServersActivity : Activity() {
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(palette.background) }
-        root.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -71,9 +76,19 @@ class ServersActivity : Activity() {
 
         content.addView(text("СЕРВЕРЫ", 25f, palette.text, true))
         content.addView(text(
-            "Выбери узел NOVA или отсортируй список по отклику.",
+            "Авто проверяет запуск VPN, интернет и Telegram. TCP-кнопка проверяет только порт.",
             11f, palette.muted
-        ).apply { setPadding(0, dp(4), 0, dp(16)) })
+        ).apply { setPadding(0, dp(4), 0, dp(10)) })
+
+        autoButton = button("✓ АВТО · ПОЛНАЯ ПРОВЕРКА")
+        content.addView(autoButton, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            bottomMargin = dp(11)
+        })
+        autoButton.setOnClickListener {
+            ConnectionStore.select(this, null)
+            Toast.makeText(this, "Включён режим «Авто».", Toast.LENGTH_SHORT).show()
+            renderList()
+        }
 
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         blacklistButton = button("ЧЁРНЫЙ СПИСОК")
@@ -103,7 +118,9 @@ class ServersActivity : Activity() {
             override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
                 searchQuery = value?.toString().orEmpty()
                 visibleCount = pageSize
-                renderList()
+                searchRenderTask?.let { searchHandler.removeCallbacks(it) }
+                searchRenderTask = Runnable { renderList() }
+                searchHandler.postDelayed(searchRenderTask!!, 140L)
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
@@ -129,21 +146,17 @@ class ServersActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        countText = text("Серверов: 0", 13f, palette.muted, true)
-        actionRow.addView(countText, LinearLayout.LayoutParams(0, dp(46), 1f))
-        autoButton = button("АВТО")
-        pingButton = button("ПИНГ")
-        refreshButton = button("ОБНОВИТЬ")
-        actionRow.addView(autoButton, LinearLayout.LayoutParams(dp(58), dp(42)).apply { marginStart = dp(3) })
-        actionRow.addView(pingButton, LinearLayout.LayoutParams(dp(66), dp(42)).apply { marginStart = dp(3) })
-        actionRow.addView(refreshButton, LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginStart = dp(3) })
+        countText = text("Серверов: 0", 12f, palette.muted, true)
+        actionRow.addView(countText, LinearLayout.LayoutParams(0, dp(44), 1f))
+        pingButton = button("TCP")
+        vpnCheckButton = button("VPN-ТЕСТ")
+        refreshButton = button("↻")
+        actionRow.addView(pingButton, LinearLayout.LayoutParams(dp(58), dp(42)).apply { marginStart = dp(3) })
+        actionRow.addView(vpnCheckButton, LinearLayout.LayoutParams(dp(82), dp(42)).apply { marginStart = dp(3) })
+        actionRow.addView(refreshButton, LinearLayout.LayoutParams(dp(52), dp(42)).apply { marginStart = dp(3) })
         content.addView(actionRow, margin(bottom = 12))
-        autoButton.setOnClickListener {
-            ConnectionStore.select(this, null)
-            Toast.makeText(this, "Включён режим «Автовыбор».", Toast.LENGTH_SHORT).show()
-            renderList()
-        }
         pingButton.setOnClickListener { sortByPing() }
+        vpnCheckButton.setOnClickListener { requestFullAutoVerification() }
         refreshButton.setOnClickListener { refreshSubscriptions() }
 
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -168,6 +181,7 @@ class ServersActivity : Activity() {
         animateButton(whitelistButton)
         animateButton(autoButton)
         animateButton(pingButton)
+        animateButton(vpnCheckButton)
         animateButton(refreshButton)
         animateButton(connectButton)
     }
@@ -297,7 +311,7 @@ class ServersActivity : Activity() {
             if (searchQuery.isBlank()) "" else " · найдено"
         val selectedId = ConnectionStore.selectedId(this)
         val activeId = VpnStatus.activeConnectionId.value
-        autoButton.text = if (selectedId == null) "✓ АВТО" else "АВТО"
+        autoButton.text = if (selectedId == null) "✓ АВТО · ПОЛНАЯ ПРОВЕРКА" else "АВТО · ПОЛНАЯ ПРОВЕРКА"
         if (filtered.isEmpty()) {
             list.addView(card().apply {
                 addView(text(
@@ -329,8 +343,10 @@ class ServersActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            titleRow.addView(text(server.name, 14f, palette.text, true),
-                LinearLayout.LayoutParams(0, -2, 1f))
+            titleRow.addView(text(server.name, 14f, palette.text, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             val isUdp = profile?.protocol == ConnectionProtocol.HYSTERIA2 ||
                 profile?.protocol == ConnectionProtocol.TUIC
             val unsupportedXhttp = profile is VlessProfile &&
@@ -339,33 +355,64 @@ class ServersActivity : Activity() {
             val ping = when {
                 unsupportedXhttp -> "XHTTP · НЕ ПОДДЕРЖИВАЕТСЯ"
                 probe?.status == CandidateProbeStatus.TCP_RESPONDED ->
-                    "TCP ОТВЕТИЛ · ${probe.latencyMs ?: 0} мс"
+                    "TCP ПОРТ ОТКРЫТ · ${probe.latencyMs ?: 0} мс"
                 probe?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP · НЕТ ОТВЕТА"
-                probe?.status == CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC · НЕ ПРОВЕРЕН"
+                probe?.status == CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC"
                 probe?.status == CandidateProbeStatus.INVALID_PROFILE -> "ОШИБКА ПРОФИЛЯ"
-                probe?.status == CandidateProbeStatus.NOT_CHECKED -> "НЕ ПРОВЕРЕН · ЛИМИТ ВРЕМЕНИ"
-                isUdp -> "UDP / QUIC · TCP-ПИНГ НЕПРИМЕНИМ"
-                else -> "НЕ ПРОВЕРЕН"
+                probe?.status == CandidateProbeStatus.NOT_CHECKED -> "TCP · НЕ ПРОВЕРЕН"
+                isUdp -> "UDP / QUIC · БЕЗ TCP"
+                else -> "TCP · НЕ ПРОВЕРЕН"
             }
             val pingColor = when {
                 unsupportedXhttp || probe?.status == CandidateProbeStatus.INVALID_PROFILE -> palette.warning
-                probe?.status == CandidateProbeStatus.TCP_RESPONDED -> palette.success
                 probe?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> palette.warning
+                probe?.status == CandidateProbeStatus.TCP_RESPONDED -> palette.accent
                 else -> palette.muted
             }
-            titleRow.addView(text(ping, 10f, pingColor, true))
+            titleRow.addView(text(ping, 9.5f, pingColor, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
             row.addView(titleRow)
-            val probeExplanation = when (probe?.status) {
-                CandidateProbeStatus.TCP_RESPONDED -> "TCP-порт ответил. Это ещё не подтверждает работу VPN-туннеля."
-                CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP не ответил на короткую проверку. Это не доказывает, что VPN-сервер мёртв."
-                CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC проверяется только полноценной попыткой VPN-подключения."
-                CandidateProbeStatus.INVALID_PROFILE -> "Не удалось разобрать ссылку этого сервера."
-                CandidateProbeStatus.NOT_CHECKED -> "Проверка не завершилась вовремя; состояние неизвестно."
-                null -> if (isUdp) "UDP / QUIC · результат можно узнать только подключением." else "Нажми «Пинг», чтобы проверить TCP-порт."
+
+            val health = ServerHealthStore.load(this, server.id)
+            val healthLabel = when (health?.state) {
+                ServerHealthState.CHECKING -> "ИДЁТ ПОЛНАЯ ПРОВЕРКА VPN…"
+                ServerHealthState.VPN_READY -> "VPN РАБОТАЕТ · ИНТЕРНЕТ + TELEGRAM ДОСТУПНЫ"
+                ServerHealthState.VPN_START_FAILED -> "VPN-ТУННЕЛЬ НЕ ЗАПУСТИЛСЯ"
+                ServerHealthState.INTERNET_FAILED -> "VPN ЗАПУСТИЛСЯ · НЕТ ИНТЕРНЕТА"
+                ServerHealthState.TELEGRAM_FAILED -> "VPN + ИНТЕРНЕТ OK · TELEGRAM НЕДОСТУПЕН"
+                ServerHealthState.INTERNET_AND_TELEGRAM_FAILED -> "ТУННЕЛЬ ПОДНЯЛСЯ · СЕРВИСЫ НЕДОСТУПНЫ"
+                ServerHealthState.CONFIG_INVALID -> "ОШИБКА КОНФИГУРАЦИИ"
+                ServerHealthState.UNSUPPORTED -> "НЕ ПОДДЕРЖИВАЕТСЯ ЭТИМ ЯДРОМ"
+                null -> "VPN · ЕЩЁ НЕ ПРОВЕРЕН"
             }
-            row.addView(text(probeExplanation, 9.5f, palette.muted).apply {
-                setPadding(0, dp(4), 0, dp(2))
+            val healthColor = when (health?.state) {
+                ServerHealthState.VPN_READY -> palette.success
+                ServerHealthState.CHECKING -> palette.accent
+                null -> palette.muted
+                else -> palette.warning
+            }
+            row.addView(text(healthLabel, 10f, healthColor, true).apply {
+                setPadding(0, dp(5), 0, dp(1))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val detail = health?.detail ?: when (probe?.status) {
+                CandidateProbeStatus.TCP_RESPONDED ->
+                    "TCP-порт открылся, но запуск VPN и доступность Telegram ещё не проверялись."
+                CandidateProbeStatus.TCP_NO_RESPONSE ->
+                    "TCP не ответил. Это не доказывает, что узел не работает; авто проверит VPN отдельно."
+                CandidateProbeStatus.UDP_UNVERIFIED ->
+                    "UDP/QUIC нельзя оценить обычным TCP-пингом; нужна попытка VPN-подключения."
+                CandidateProbeStatus.INVALID_PROFILE -> "Не удалось разобрать ссылку этого сервера."
+                CandidateProbeStatus.NOT_CHECKED -> "Проверка порта не завершилась вовремя; состояние неизвестно."
+                null -> "Нажми «VPN-ТЕСТ» для реальной попытки запуска туннеля."
+            }
+            row.addView(text(detail, 9.5f, palette.muted).apply {
+                setPadding(0, dp(3), 0, dp(2))
                 maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
             })
             row.addView(text(
                 when {
@@ -410,16 +457,16 @@ class ServersActivity : Activity() {
         pinging = true
         pingButton.isEnabled = false
         pingButton.text = "ПРОВЕРЯЮ…"
-        countText.text = "Параллельно проверяю TCP-порты и отмечаю UDP отдельно…"
+        countText.text = "Проверяю TCP-порты; это ещё не проверка VPN…"
         executor.execute {
             val result = runCatching {
-                val timeout = (((candidates.size + 63) / 64).coerceAtLeast(1) * 1_600L + 2_500L)
-                    .coerceIn(6_000L, 60_000L)
+                val timeout = (((candidates.size + 15) / 16).coerceAtLeast(1) * 1_250L + 1_500L)
+                    .coerceIn(6_000L, 45_000L)
                 SubscriptionManager.probeCandidates(
                     candidates,
-                    maxConcurrent = 64,
+                    maxConcurrent = 16,
                     timeoutMs = timeout,
-                    connectTimeoutMs = 1_400
+                    connectTimeoutMs = 1_100
                 )
             }
             runOnUiThread {
@@ -458,11 +505,48 @@ class ServersActivity : Activity() {
                     invalid.map { it.connection }
 
                 countText.text =
-                    "TCP ответили: ${responded.size} · без ответа: ${noReply.size} · UDP: ${udp.size} · не проверены: ${notChecked.size}"
+                    "Порт открыт: ${responded.size} · нет ответа: ${noReply.size} · UDP: ${udp.size} · неизвестно: ${notChecked.size}"
                 visibleCount = pageSize
                 renderList()
             }
         }
+    }
+
+    private fun requestFullAutoVerification() {
+        if (pinging) {
+            Toast.makeText(this, "Сначала дождись завершения TCP-проверки.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val state = VpnStatus.state.value
+        val connectedNow = state == VpnConnectionState.CONNECTED ||
+            state == VpnConnectionState.CONNECTING ||
+            state == VpnConnectionState.VERIFYING
+        if (connectedNow) {
+            AlertDialog.Builder(this)
+                .setTitle("Полная проверка VPN")
+                .setMessage(
+                    "Проверка запустит автоматический подбор и заменит текущее VPN-подключение. " +
+                        "Каждый кандидат будет оцениваться по запуску туннеля, интернету и доступности Telegram."
+                )
+                .setNegativeButton("ОТМЕНА", null)
+                .setPositiveButton("ПРОВЕРИТЬ") { _, _ -> launchFullAutoVerification() }
+                .show()
+        } else {
+            launchFullAutoVerification()
+        }
+    }
+
+    private fun launchFullAutoVerification() {
+        ConnectionStore.select(this, null)
+        val intent = android.content.Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_RUN_AUTO_CHECK, true)
+            addFlags(
+                android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        startActivity(intent)
+        overridePendingTransition(0, 0)
     }
 
     private fun refreshSubscriptions() {
@@ -522,11 +606,15 @@ class ServersActivity : Activity() {
         text = value
         textSize = 11.5f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        letterSpacing = 0.015f
+        letterSpacing = 0.01f
         isAllCaps = false
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(palette.text)
+        backgroundTintList = null
+        backgroundTintMode = null
         background = NovaGlass.button(this@ServersActivity, palette, 14f)
         foreground = NovaGlass.rippleMask(this@ServersActivity, palette, 14f)
+        minWidth = 0
+        minimumWidth = 0
         minHeight = dp(44)
         stateListAnimator = null
         NovaAnimations.attachPress(this)
@@ -561,10 +649,13 @@ class ServersActivity : Activity() {
             visibleCount = pageSize
             updateModeButtons()
             reloadCandidates()
+        } else {
+            renderList()
         }
     }
 
     override fun onDestroy() {
+        searchRenderTask?.let { searchHandler.removeCallbacks(it) }
         loadRequestId++
         executor.shutdownNow()
         super.onDestroy()

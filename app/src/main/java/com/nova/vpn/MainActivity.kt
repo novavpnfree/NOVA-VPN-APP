@@ -84,9 +84,10 @@ class MainActivity : Activity() {
     @Volatile private var cancelRequested = false
 
     companion object {
+        const val EXTRA_RUN_AUTO_CHECK = "com.nova.vpn.extra.RUN_AUTO_CHECK"
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val MAX_RANK_CANDIDATES = 420
-        private const val VPN_START_TIMEOUT_MS = 18_000L
+        private const val MAX_RANK_CANDIDATES = 120
+        private const val VPN_START_TIMEOUT_MS = 13_000L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,6 +101,7 @@ class MainActivity : Activity() {
         handler.post(statusTicker)
         requestBackgroundOperationAccess()
         requestUserLocationGeo(force = false)
+        handleAutoCheckIntent(intent)
         if (SubscriptionManager.lastRefresh(this) == 0L ||
             System.currentTimeMillis() - SubscriptionManager.lastRefresh(this) > 55 * 60 * 1000L
         ) {
@@ -443,16 +445,20 @@ class MainActivity : Activity() {
                     return@execute
                 }
 
-                val candidatePool = if (manual) listOf(selected!!) else spreadCandidates(candidates)
-                val probePool = if (manual) candidatePool else candidatePool.take(MAX_RANK_CANDIDATES)
+                // Sample subscriptions round-robin: fewer sockets, source diversity preserved.
+                val candidatePool = if (manual) listOf(selected!!) else {
+                    spreadCandidates(candidates).take(MAX_RANK_CANDIDATES)
+                }
+                val probePool = candidatePool
                 val probeTimeout = if (manual) 2_500L else {
-                    (((probePool.size + 47) / 48).coerceAtLeast(1) * 1_850L + 1_800L).coerceAtMost(26_000L)
+                    (((probePool.size + 23) / 24).coerceAtLeast(1) * 1_250L + 1_000L)
+                        .coerceAtMost(12_000L)
                 }
                 val probeReport = SubscriptionManager.probeCandidates(
                     probePool,
-                    maxConcurrent = if (manual) 1 else 48,
+                    maxConcurrent = if (manual) 1 else 24,
                     timeoutMs = probeTimeout,
-                    connectTimeoutMs = 1_600
+                    connectTimeoutMs = if (manual) 1_600 else 1_100
                 )
                 val probeById = probeReport.associateBy { it.connection.id }
                 val pingResults = probeReport
@@ -524,6 +530,10 @@ class MainActivity : Activity() {
                     val config = try {
                         val parsed = ConnectionProfileParser.parse(candidate.link)
                         if (parsed is VlessProfile && parsed.network?.equals("xhttp", ignoreCase = true) == true) {
+                            ServerHealthStore.save(
+                                applicationContext, candidate.id, ServerHealthState.UNSUPPORTED,
+                                "VLESS XHTTP не поддерживается текущей версией ядра."
+                            )
                             continue
                         }
                         val rawConfig = ConnectionConfigBuilder.build(
@@ -541,6 +551,10 @@ class MainActivity : Activity() {
                             ConnectionPreferencesStore.load(this)
                         )
                     } catch (error: Exception) {
+                        ServerHealthStore.save(
+                            applicationContext, candidate.id, ServerHealthState.CONFIG_INVALID,
+                            error.message ?: "Не удалось собрать конфигурацию."
+                        )
                         if (manual) {
                             publish("Выбранный сервер не поддерживается: ${error.message ?: "ошибка конфигурации"}. Авто не запускаю.")
                             return@execute
@@ -548,6 +562,10 @@ class MainActivity : Activity() {
                         continue
                     }
                     if (LibboxValidator.validate(config).isFailure) {
+                        ServerHealthStore.save(
+                            applicationContext, candidate.id, ServerHealthState.CONFIG_INVALID,
+                            "Ядро sing-box отклонило конфигурацию узла."
+                        )
                         if (manual) {
                             publish("Конфигурация выбранного сервера не прошла проверку. Другой сервер не включаю.")
                             return@execute
@@ -570,8 +588,16 @@ class MainActivity : Activity() {
                         }
                     }
 
+                    ServerHealthStore.save(
+                        applicationContext, candidate.id, ServerHealthState.CHECKING,
+                        "Запускаю VPN-туннель и проверяю интернет и Telegram."
+                    )
                     AutoVlessVpnService.start(this, config, candidate.id)
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
+                        ServerHealthStore.save(
+                            applicationContext, candidate.id, ServerHealthState.VPN_START_FAILED,
+                            "VPN-туннель не перешёл в рабочее состояние за отведённое время."
+                        )
                         AutoVlessVpnService.stop(this)
                         if (!cancelRequested) waitForVpnStopped(12_000L)
                         if (manual) {
@@ -587,9 +613,14 @@ class MainActivity : Activity() {
 
                     val probe = TunnelConnectivityChecker.check(
                         isCancelled = { cancelRequested },
-                        throughProxy = true
+                        throughProxy = true,
+                        timeoutMs = 7_000L
                     )
                     if (probe.ready) {
+                        ServerHealthStore.save(
+                            applicationContext, candidate.id, ServerHealthState.VPN_READY,
+                            "VPN-туннель запущен; интернет и HTTPS-домены Telegram доступны."
+                        )
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)
                             break
@@ -615,6 +646,16 @@ class MainActivity : Activity() {
                         !probe.internetAvailable -> "интернет"
                         else -> "Telegram"
                     }
+                    val healthState = when {
+                        !probe.internetAvailable && !probe.telegramAvailable ->
+                            ServerHealthState.INTERNET_AND_TELEGRAM_FAILED
+                        !probe.internetAvailable -> ServerHealthState.INTERNET_FAILED
+                        else -> ServerHealthState.TELEGRAM_FAILED
+                    }
+                    ServerHealthStore.save(
+                        applicationContext, candidate.id, healthState,
+                        "Туннель поднялся, но проверка не прошла: $failedService."
+                    )
                     publish(
                         if (manual) {
                             "Выбранный сервер не прошёл проверку: $failedService. Авто не запускаю."
@@ -639,6 +680,25 @@ class MainActivity : Activity() {
             } finally {
                 finishBusy()
             }
+        }
+    }
+
+    private fun handleAutoCheckIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_RUN_AUTO_CHECK, false) != true) return
+        intent.removeExtra(EXTRA_RUN_AUTO_CHECK)
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                if (busy) setDetails("Автопроверка уже выполняется.")
+                else requestVpnPermission()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleAutoCheckIntent(intent)
         }
     }
 
@@ -1379,9 +1439,13 @@ class MainActivity : Activity() {
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             letterSpacing = 0.015f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(palette.text)
+            backgroundTintList = null
+            backgroundTintMode = null
             background = NovaGlass.button(this@MainActivity, palette, 15f)
             isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
             minHeight = dp(48)
             stateListAnimator = null
             foreground = NovaGlass.rippleMask(this@MainActivity, palette, 15f)

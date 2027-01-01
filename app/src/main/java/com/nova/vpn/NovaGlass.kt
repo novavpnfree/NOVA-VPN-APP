@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.widget.Switch
 
 object NovaGlass {
@@ -63,12 +64,13 @@ object NovaGlass {
         return LayerDrawable(arrayOf(base, sheen, edge))
     }
 
-    fun rippleMask(context: android.content.Context, palette: NovaPalette, radiusDp: Float): Drawable =
-        GradientDrawable().apply {
+    fun rippleMask(context: android.content.Context, palette: NovaPalette, radiusDp: Float): Drawable {
+        val mask = GradientDrawable().apply {
             cornerRadius = radiusDp * context.resources.displayMetrics.density
             setColor(Color.WHITE)
-            setStroke(dp(context, 1), withAlpha(palette.accent, 150))
         }
+        return RippleDrawable(ColorStateList.valueOf(palette.ripple), null, mask)
+    }
 
     fun decorateSwitch(view: Switch, palette: NovaPalette) {
         val context = view.context
