@@ -60,29 +60,6 @@ object SingBoxRoutingConfigBuilder {
                 .sorted()
                 .toList()
 
-        val excludedCountryCodes = routing.excludedCountries
-            .map { it.trim().lowercase() }
-            .filter { it.matches(Regex("[a-z]{2}")) }
-            .distinct()
-            .sorted()
-        val countryRuleSetTags = excludedCountryCodes.map { "geoip-$it" }
-        val countryRuleSets = excludedCountryCodes.joinToString(",\n") { code ->
-            """
-                {
-                  "type": "remote",
-                  "tag": "geoip-$code",
-                  "format": "binary",
-                  "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-$code.srs",
-                  "download_detour": "proxy"
-                }
-            """.trimIndent()
-        }
-        val ruleSetSection = if (countryRuleSets.isBlank()) "" else """
-              "rule_set": [
-$countryRuleSets
-              ],
-        """.trimIndent()
-
         val hasWhitelist =
             (
                 routing.appEnabled &&
@@ -130,19 +107,6 @@ $countryRuleSets
                   "outbound": "proxy"
                 }
             """.trimIndent()
-
-        if (countryRuleSetTags.isNotEmpty()) {
-            val tags = countryRuleSetTags.joinToString(",\n") { "                    \"$it\"" }
-            rules += """
-                {
-                  "rule_set": [
-$tags
-                  ],
-                  "action": "route",
-                  "outbound": "direct"
-                }
-            """.trimIndent()
-        }
 
         if (routing.bypassRussianAppsEnabled && russianPackages.isNotEmpty()) {
             rules += packageRule(russianPackages, "direct")
@@ -238,7 +202,6 @@ $tags
             {
               "auto_detect_interface": true,
               "default_domain_resolver": "dns-primary",
-$ruleSetSection
               "rules": [
 $rulesJson
               ],
