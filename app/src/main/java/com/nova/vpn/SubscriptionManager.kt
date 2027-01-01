@@ -551,9 +551,7 @@ object SubscriptionManager {
             if (profile is VlessProfile && profile.network?.equals("xhttp", ignoreCase = true) == true) {
                 false
             } else {
-                val routing = RoutingSettingsStore.load(context).copy(
-                    excludedCountries = ExcludedCountryRoutingStore.load(context)
-                )
+                val routing = RoutingSettingsStore.load(context)
                 val rawConfig = ConnectionConfigBuilder.build(profile, routing)
                 val networkConfig = NetworkConfigTransformer.apply(rawConfig, NetworkSettingsStore.load(context))
                 val config = ConnectionPreferencesTransformer.apply(
