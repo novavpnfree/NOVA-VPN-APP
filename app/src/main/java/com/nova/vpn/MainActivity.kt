@@ -897,7 +897,7 @@ class MainActivity : Activity() {
                         AutoVlessVpnService.confirmConnected(this)
                         ConnectionStore.rememberSuccessful(this, candidate.id)
                         connected = true
-                        publish("Подключено · интернет и Telegram проверены (${probe.elapsedMs} мс)")
+                        publish("Подключено · HTTP GET через VPN прошёл (${probe.elapsedMs} мс); Telegram: ${if (probe.telegramAvailable) "доступен" else "не проверен/недоступен"}")
                         break
                     }
 

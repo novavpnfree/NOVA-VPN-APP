@@ -531,7 +531,7 @@ class AutoVlessVpnService :
         VpnStatus.set(VpnConnectionState.CONNECTED)
         LauncherIconManager.showGreen(this)
         updateForegroundNotification(getString(R.string.vpn_service_running))
-        DiagnosticLogStore.append(this, "Интернет и Telegram прошли проверку")
+        DiagnosticLogStore.append(this, "Контрольный HTTP GET через VPN прошёл; доступность Telegram проверяется отдельно")
     }
 
     private fun releaseVpnResources() {
