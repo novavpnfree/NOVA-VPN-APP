@@ -53,6 +53,7 @@ class AutoVlessVpnService :
         private const val MAX_FAILOVER_PROBES = 360
         private const val EXTRA_CONFIG = "config"
         private const val EXTRA_CONNECTION_ID = "connection_id"
+        private const val EXTRA_ALLOW_AUTO_FAILOVER = "allow_auto_failover"
 
         private const val ACTION_START = "START"
         private const val ACTION_STOP = "STOP"
@@ -75,7 +76,8 @@ class AutoVlessVpnService :
         fun start(
             context: Context,
             config: String,
-            connectionId: String
+            connectionId: String,
+            allowAutomaticFailover: Boolean = ConnectionStore.autoSelectionEnabled(context)
         ) {
             val intent =
                 Intent(
@@ -85,6 +87,7 @@ class AutoVlessVpnService :
                     action = ACTION_START
                     putExtra(EXTRA_CONFIG, config)
                     putExtra(EXTRA_CONNECTION_ID, connectionId)
+                    putExtra(EXTRA_ALLOW_AUTO_FAILOVER, allowAutomaticFailover)
                 }
 
             context.startForegroundService(intent)
@@ -153,6 +156,7 @@ class AutoVlessVpnService :
     private var isStarting = false
 
     @Volatile private var healthFailures = 0
+    @Volatile private var automaticFailoverAllowedForSession = true
     private var healthRunnable: Runnable? = null
 
     @Volatile
@@ -259,19 +263,24 @@ class AutoVlessVpnService :
                         EXTRA_CONNECTION_ID
                     )
 
+                val allowAutomaticFailover = intent.getBooleanExtra(
+                    EXTRA_ALLOW_AUTO_FAILOVER,
+                    ConnectionStore.autoSelectionEnabled(this)
+                )
                 if (
                     !config.isNullOrBlank() &&
                     !connectionId.isNullOrBlank()
                 ) {
 
                     executor.execute {
+                        automaticFailoverAllowedForSession = allowAutomaticFailover
                         if (KillSwitchManager.isBlocking(this) &&
                             VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE &&
                             commandServer != null
                         ) {
                             reconnectFromKillSwitch(config, connectionId, startId)
                         } else {
-                            startVpn(config, connectionId, startId)
+                            startVpn(config, connectionId, startId, allowAutomaticFailover)
                         }
                     }
 
@@ -339,8 +348,15 @@ class AutoVlessVpnService :
         val selected = candidates.firstOrNull { it.id == selectedId }
         val lastId = ConnectionStore.lastSuccessfulId(this)
         val remembered = candidates.firstOrNull { it.id == lastId && it.id != selected?.id }
-        val ordered = listOfNotNull(selected, remembered) +
-            candidates.filterNot { it.id == selected?.id || it.id == remembered?.id }
+        val allowAutomaticFailover = ConnectionStore.autoSelectionEnabled(this)
+        automaticFailoverAllowedForSession = allowAutomaticFailover
+        val ordered = if (allowAutomaticFailover) {
+            listOfNotNull(selected, remembered) +
+                candidates.filterNot { it.id == selected?.id || it.id == remembered?.id }
+        } else {
+            // In manual mode Android service restart restores only the explicitly selected node.
+            listOfNotNull(selected)
+        }
 
         for (candidate in ordered) {
             try {
@@ -359,7 +375,7 @@ class AutoVlessVpnService :
                 )
                 if (LibboxValidator.validate(config).isFailure) continue
                 DiagnosticLogStore.append(this, "Восстановление постоянного VPN: ${candidate.name}")
-                startVpn(config, candidate.id, startId)
+                startVpn(config, candidate.id, startId, allowAutomaticFailover)
                 return
             } catch (error: Exception) {
                 Log.w(TAG, "Saved VPN node could not be restored: ${candidate.name}", error)
@@ -379,7 +395,8 @@ class AutoVlessVpnService :
     private fun startVpn(
         config: String,
         connectionId: String,
-        startId: Int
+        startId: Int,
+        allowAutomaticFailover: Boolean = ConnectionStore.autoSelectionEnabled(this)
     ) {
         synchronized(this) {
 
@@ -396,6 +413,7 @@ class AutoVlessVpnService :
 
             isStarting = true
             currentSessionStartId = startId
+            automaticFailoverAllowedForSession = allowAutomaticFailover
 
             VpnStatus.setActiveConnectionId(
                 connectionId
@@ -1682,7 +1700,17 @@ class AutoVlessVpnService :
                         healthFailures++
                         if (healthFailures >= 3) {
                             healthFailures = 0
-                            switchToNextSubscriptionNode()
+                            if (automaticFailoverAllowedForSession &&
+                                ConnectionStore.autoSelectionEnabled(this)
+                            ) {
+                                switchToNextSubscriptionNode()
+                            } else {
+                                DiagnosticLogStore.append(
+                                    this,
+                                    "Ручной режим: соединение нестабильно, но выбранный сервер оставлен без автоматической замены"
+                                )
+                                updateForegroundNotification("NOVA VPN · выбранный сервер · проблема с сетью")
+                            }
                         }
                     }
                 }
@@ -1703,6 +1731,10 @@ class AutoVlessVpnService :
         TunnelConnectivityChecker.check().ready
 
     private fun switchToNextSubscriptionNode() {
+        if (!automaticFailoverAllowedForSession || !ConnectionStore.autoSelectionEnabled(this)) {
+            DiagnosticLogStore.append(this, "Автопереключение пропущено: включён ручной выбор сервера")
+            return
+        }
         val activeId = VpnStatus.activeConnectionId.value
         val allCandidates = ConnectionStore.loadSubscriptionCandidates(this)
             .filterNot { it.id == activeId }

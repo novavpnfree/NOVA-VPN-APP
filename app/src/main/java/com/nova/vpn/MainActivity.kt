@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
     private lateinit var routeMapView: NovaRouteMapView
+    private lateinit var encryptionView: NovaEncryptionView
     private lateinit var locationHintText: TextView
     private lateinit var modeControlsRow: LinearLayout
     private lateinit var blacklistModeButton: Button
@@ -138,21 +139,6 @@ class MainActivity : Activity() {
             alpha = 1f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        screen.addView(routeMapView, FrameLayout.LayoutParams(-1, -1))
-        screen.addView(View(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x92000000.toInt(), 0x10000000, 0x00000000, 0x4D000000)
-            )
-            isClickable = false
-        }, FrameLayout.LayoutParams(-1, -1))
-        screen.addView(WinterSnowView(this).apply {
-            alpha = 0.42f
-            isClickable = false
-            isFocusable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(-1, -1))
-
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(7))
@@ -278,15 +264,42 @@ class MainActivity : Activity() {
         statusCard.addView(detailText)
         page.addView(statusCard, marginParams(bottom = 5))
 
-        val mapStage = FrameLayout(this)
+        val mapStage = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0xFF080B14.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0x665D4C94)
+            }
+            clipToOutline = true
+            clipChildren = true
+        }
+        mapStage.addView(routeMapView, FrameLayout.LayoutParams(-1, -1))
+        mapStage.addView(WinterSnowView(this).apply {
+            alpha = 0.24f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
+        encryptionView = NovaEncryptionView(this, accentColor).apply {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        mapStage.addView(encryptionView, FrameLayout.LayoutParams(-1, -1))
         page.addView(mapStage, LinearLayout.LayoutParams(-1, 0, 1f))
-        locationHintText = label("ОПРЕДЕЛЯЮ ПРИМЕРНЫЙ РЕГИОН ПО IP…", 8.5f, accentColor, true).apply {
+
+        val mapControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+        }
+        locationHintText = label("ОПРЕДЕЛЯЮ РЕГИОН ПО IP…", 8.2f, accentColor, true).apply {
             gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(9), dp(6), dp(9), dp(6))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             background = NovaGlass.panel(
-                this@MainActivity, palette, 13f,
+                this@MainActivity, palette, 12f,
                 Color.argb(175, Color.red(panelColor), Color.green(panelColor), Color.blue(panelColor))
             )
             isClickable = true
@@ -294,31 +307,23 @@ class MainActivity : Activity() {
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
             setOnClickListener { requestUserLocationGeo(force = true) }
         }
-        mapStage.addView(
-            locationHintText,
-            FrameLayout.LayoutParams(-1, dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                leftMargin = dp(8)
-                rightMargin = dp(8)
-                topMargin = dp(7)
-            }
-        )
+        mapControls.addView(locationHintText, LinearLayout.LayoutParams(0, dp(32), 1f).apply {
+            marginEnd = dp(6)
+        })
         nextServerButton = button("ДРУГОЙ СЕРВЕР").apply {
-            textSize = 9f
+            textSize = 8.5f
             minHeight = dp(34)
             minimumHeight = dp(34)
-            setPadding(dp(9), 0, dp(9), 0)
+            setPadding(dp(8), 0, dp(8), 0)
             visibility = View.GONE
             alpha = 0f
-            elevation = dp(4).toFloat()
         }
-        mapStage.addView(
-            nextServerButton,
-            FrameLayout.LayoutParams(dp(146), dp(36), Gravity.BOTTOM or Gravity.END).apply {
-                rightMargin = dp(8)
-                bottomMargin = dp(7)
-            }
-        )
+        mapControls.addView(nextServerButton, LinearLayout.LayoutParams(dp(132), dp(34)))
         nextServerButton.setOnClickListener { requestNextAutomaticServer() }
+        page.addView(mapControls, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(3)
+        })
 
         val serverFill = Color.argb(
             205, Color.red(panelLightColor), Color.green(panelLightColor), Color.blue(panelLightColor)
@@ -425,8 +430,8 @@ class MainActivity : Activity() {
             background = NovaGlass.panel(this@MainActivity, palette, 25f, panelColor)
         }
         card.addView(
-            NovaIconView(this, NovaIconKind.SHIELD, accentColor),
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply { gravity = Gravity.CENTER }
+            NovaLaunchMarkView(this, accentColor),
+            LinearLayout.LayoutParams(dp(76), dp(76)).apply { gravity = Gravity.CENTER }
         )
         card.addView(label("NOVA VPN", 22f, textColor, true).apply {
             gravity = Gravity.CENTER
@@ -764,7 +769,12 @@ class MainActivity : Activity() {
                         applicationContext, candidate.id, ServerHealthState.CHECKING,
                         "Запускаю VPN-туннель и проверяю интернет и Telegram."
                     )
-                    AutoVlessVpnService.start(this, config, candidate.id)
+                    AutoVlessVpnService.start(
+                        this,
+                        config,
+                        candidate.id,
+                        allowAutomaticFailover = !manual
+                    )
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)
@@ -1419,6 +1429,9 @@ class MainActivity : Activity() {
             state == VpnConnectionState.VERIFYING
 
         routeMapView.setConnectionState(connected, connecting)
+        if (::encryptionView.isInitialized) {
+            encryptionView.setConnectionState(connected, connecting)
+        }
         routeMapView.setUserLocation(userLocationGeo)
 
         val id = if (connected) {

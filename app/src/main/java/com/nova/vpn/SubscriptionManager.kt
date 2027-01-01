@@ -45,6 +45,7 @@ enum class CandidateProbeStatus {
     TCP_RESPONDED,
     TCP_NO_RESPONSE,
     UDP_UNVERIFIED,
+    CORE_REJECTED,
     INVALID_PROFILE,
     NOT_CHECKED
 }
@@ -467,32 +468,48 @@ object SubscriptionManager {
     ): List<SavedConnection> =
         pingCandidates(candidates, protectSocket).map { it.connection }
 
-    /** TCP reachability only: no reply is not proof that the VPN service is dead. */
+    /** Preflight the profile with the installed sing-box core, then probe TCP where applicable. */
     fun probeCandidates(
         candidates: List<SavedConnection>,
         protectSocket: ((Socket) -> Boolean)? = null,
         maxConcurrent: Int = 48,
         timeoutMs: Long = 8_000L,
         connectTimeoutMs: Int = 1_600,
-        onProgress: ((completed: Int, total: Int) -> Unit)? = null
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        context: Context? = null
     ): List<CandidateProbeResult> {
         if (candidates.isEmpty()) return emptyList()
-        val workers = maxConcurrent.coerceAtLeast(1).coerceAtMost(candidates.size)
+        val completedById = LinkedHashMap<String, CandidateProbeResult>(candidates.size)
+        val tcpCandidates = ArrayList<Pair<SavedConnection, ConnectionProfile>>()
+        candidates.forEach { candidate ->
+            val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
+            val initialResult = when {
+                profile == null ->
+                    CandidateProbeResult(candidate, CandidateProbeStatus.INVALID_PROFILE)
+                context != null && !isAcceptedByCurrentCore(context, profile) ->
+                    CandidateProbeResult(candidate, CandidateProbeStatus.CORE_REJECTED)
+                profile.protocol == ConnectionProtocol.HYSTERIA2 ||
+                    profile.protocol == ConnectionProtocol.TUIC ->
+                    CandidateProbeResult(candidate, CandidateProbeStatus.UDP_UNVERIFIED)
+                else -> null
+            }
+            if (initialResult != null) completedById[candidate.id] = initialResult
+            else if (profile != null) tcpCandidates += candidate to profile
+        }
+        val fixedCompleted = completedById.size
+        if (tcpCandidates.isEmpty()) {
+            onProgress?.invoke(candidates.size, candidates.size)
+            return candidates.map { completedById[it.id] ?: CandidateProbeResult(it, CandidateProbeStatus.NOT_CHECKED) }
+        }
+        onProgress?.invoke(fixedCompleted, candidates.size)
+
+        val workers = maxConcurrent.coerceAtLeast(1).coerceAtMost(tcpCandidates.size)
         val pool = Executors.newFixedThreadPool(workers)
         val completion = ExecutorCompletionService<CandidateProbeResult>(pool)
-        val futures = ArrayList<java.util.concurrent.Future<CandidateProbeResult>>(candidates.size)
-        val completedById = HashMap<String, CandidateProbeResult>(candidates.size)
-
+        val futures = ArrayList<java.util.concurrent.Future<CandidateProbeResult>>(tcpCandidates.size)
         try {
-            candidates.forEach { candidate ->
+            tcpCandidates.forEach { (candidate, profile) ->
                 futures += completion.submit(Callable<CandidateProbeResult> {
-                    val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }
-                        .getOrNull()
-                        ?: return@Callable CandidateProbeResult(candidate, CandidateProbeStatus.INVALID_PROFILE)
-                    if (profile.protocol == ConnectionProtocol.HYSTERIA2 ||
-                        profile.protocol == ConnectionProtocol.TUIC
-                    ) return@Callable CandidateProbeResult(candidate, CandidateProbeStatus.UDP_UNVERIFIED)
-
                     var socket: Socket? = null
                     try {
                         socket = Socket()
@@ -501,11 +518,8 @@ object SubscriptionManager {
                         }
                         val started = System.nanoTime()
                         socket.connect(InetSocketAddress(profile.host, profile.port), connectTimeoutMs.coerceAtLeast(300))
-                        CandidateProbeResult(
-                            candidate,
-                            CandidateProbeStatus.TCP_RESPONDED,
-                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                        )
+                        CandidateProbeResult(candidate, CandidateProbeStatus.TCP_RESPONDED,
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
                     } catch (_: Exception) {
                         CandidateProbeResult(candidate, CandidateProbeStatus.TCP_NO_RESPONSE)
                     } finally {
@@ -513,7 +527,6 @@ object SubscriptionManager {
                     }
                 })
             }
-
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(500L))
             var completed = 0
             while (completed < futures.size) {
@@ -522,17 +535,33 @@ object SubscriptionManager {
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
                 completed++
                 runCatching { future.get() }.getOrNull()?.let { completedById[it.connection.id] = it }
-                onProgress?.invoke(completed, futures.size)
+                onProgress?.invoke(fixedCompleted + completed, candidates.size)
             }
             return candidates.map { candidate ->
-                completedById[candidate.id]
-                    ?: CandidateProbeResult(candidate, CandidateProbeStatus.NOT_CHECKED)
+                completedById[candidate.id] ?: CandidateProbeResult(candidate, CandidateProbeStatus.NOT_CHECKED)
             }
         } finally {
             futures.forEach { if (!it.isDone) it.cancel(true) }
             pool.shutdownNow()
         }
     }
+
+    private fun isAcceptedByCurrentCore(context: Context, profile: ConnectionProfile): Boolean =
+        runCatching {
+            if (profile is VlessProfile && profile.network?.equals("xhttp", ignoreCase = true) == true) {
+                false
+            } else {
+                val routing = RoutingSettingsStore.load(context).copy(
+                    excludedCountries = ExcludedCountryRoutingStore.load(context)
+                )
+                val rawConfig = ConnectionConfigBuilder.build(profile, routing)
+                val networkConfig = NetworkConfigTransformer.apply(rawConfig, NetworkSettingsStore.load(context))
+                val config = ConnectionPreferencesTransformer.apply(
+                    networkConfig, ConnectionPreferencesStore.load(context)
+                )
+                LibboxValidator.validate(config).isSuccess
+            }
+        }.getOrDefault(false)
 
     /** Backward-compatible latency-only API for existing failover callers. */
     fun pingCandidates(

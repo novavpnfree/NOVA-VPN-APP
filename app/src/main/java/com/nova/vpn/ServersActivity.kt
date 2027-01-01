@@ -89,7 +89,7 @@ class ServersActivity : Activity() {
 
         content.addView(text("СЕРВЕРЫ", 24f, palette.text, true))
         content.addView(text(
-            "ЧС и БС загружаются раздельно. «Пинг всех» замеряет доступность портов каждого узла текущего списка, не запуская VPN.",
+            "«ПИНГ ВСЕ» проверяет совместимость профиля с ядром NOVA и доступность TCP. UDP не помечается мёртвым. TCP без ответа не запрещает ручное подключение.",
             11f, palette.muted
         ).apply { setPadding(0, dp(4), 0, dp(11)) })
 
@@ -412,7 +412,7 @@ class ServersActivity : Activity() {
             val healthTitle = when {
                 unsupportedXhttp || health?.state == ServerHealthState.UNSUPPORTED -> "XHTTP · НЕ ПОДДЕРЖИВАЕТСЯ"
                 health?.state == ServerHealthState.VPN_READY -> "VPN РАБОТАЕТ"
-                health?.state == ServerHealthState.CHECKING -> "ПРОВЕРКА…"
+                health?.state == ServerHealthState.CHECKING -> "ПРОВЕРКА VPN…"
                 health?.state == ServerHealthState.VPN_START_FAILED -> "VPN НЕ ЗАПУСТИЛСЯ"
                 health?.state == ServerHealthState.TELEGRAM_FAILED -> "TELEGRAM НЕДОСТУПЕН"
                 health?.state == ServerHealthState.INTERNET_FAILED ||
@@ -420,12 +420,20 @@ class ServersActivity : Activity() {
                 health?.state == ServerHealthState.CONFIG_INVALID -> "ОШИБКА ПРОФИЛЯ"
                 health?.state == ServerHealthState.COUNTRY_EXCLUDED -> "СТРАНА ИСКЛЮЧЕНА"
                 health?.state == ServerHealthState.COUNTRY_UNVERIFIED -> "СТРАНА НЕ ПОДТВЕРЖДЕНА"
+                ping?.status == CandidateProbeStatus.TCP_RESPONDED -> "ЯДРО ПРИНЯЛО · TCP OK"
+                ping?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> "ЯДРО ПРИНЯЛО · TCP НЕТ"
+                ping?.status == CandidateProbeStatus.UDP_UNVERIFIED -> "ЯДРО ПРИНЯЛО · UDP"
+                ping?.status == CandidateProbeStatus.CORE_REJECTED -> "ЯДРО ОТКЛОНИЛО"
+                ping?.status == CandidateProbeStatus.INVALID_PROFILE -> "ОШИБКА ФОРМАТА"
                 else -> "НЕ ПРОВЕРЕН"
             }
             val healthColor = when {
-                health?.state == ServerHealthState.VPN_READY -> palette.success
-                health?.state == ServerHealthState.CHECKING -> palette.accent
-                health == null -> palette.muted
+                health?.state == ServerHealthState.VPN_READY ||
+                    ping?.status == CandidateProbeStatus.TCP_RESPONDED -> palette.success
+                health?.state == ServerHealthState.CHECKING ||
+                    ping?.status == CandidateProbeStatus.UDP_UNVERIFIED -> palette.accent
+                ping?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> palette.accent
+                health == null && ping == null -> palette.muted
                 else -> palette.warning
             }
             titleRow.addView(text(healthTitle, 9.2f, healthColor, true).apply {
@@ -444,16 +452,18 @@ class ServersActivity : Activity() {
 
             val pingLabel = ping?.let {
                 when (it.status) {
-                    CandidateProbeStatus.TCP_RESPONDED -> "TCP · ${it.latencyMs ?: "?"} мс"
-                    CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP · НЕТ ОТВЕТА"
+                    CandidateProbeStatus.TCP_RESPONDED -> "TCP ДОСТУПЕН · ${it.latencyMs ?: "?"} мс"
+                    CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP БЕЗ ОТВЕТА · РУЧНОЙ ЗАПУСК НЕ ЗАПРЕЩЁН"
                     CandidateProbeStatus.UDP_UNVERIFIED -> "UDP · TCP-ПИНГ НЕПРИМЕНИМ"
+                    CandidateProbeStatus.CORE_REJECTED -> "ТЕКУЩЕЕ ЯДРО NOVA НЕ ПРИНИМАЕТ ПРОФИЛЬ"
                     CandidateProbeStatus.INVALID_PROFILE -> "ПРОФИЛЬ · ОШИБКА ФОРМАТА"
-                    CandidateProbeStatus.NOT_CHECKED -> "ПИНГ · НЕ ЗАВЕРШЁН"
+                    CandidateProbeStatus.NOT_CHECKED -> "ПРОВЕРКА · НЕ ЗАВЕРШЕНА"
                 }
             }
             if (pingLabel != null) {
                 val pingColor = when (ping?.status) {
                     CandidateProbeStatus.TCP_RESPONDED -> palette.success
+                    CandidateProbeStatus.TCP_NO_RESPONSE,
                     CandidateProbeStatus.UDP_UNVERIFIED -> palette.accent
                     else -> palette.warning
                 }
@@ -462,8 +472,15 @@ class ServersActivity : Activity() {
             }
 
             val healthDetail = health?.detail ?: when {
-                unsupportedXhttp -> "Этот профиль не сможет подключиться с текущей версией ядра."
-                else -> "Полная проверка запускает этот узел и проверяет интернет и доступность Telegram."
+                unsupportedXhttp -> "Этот профиль не поддерживается текущей версией ядра."
+                ping?.status == CandidateProbeStatus.CORE_REJECTED ->
+                    "Конфигурация не прошла проверку текущим ядром NOVA."
+                ping?.status == CandidateProbeStatus.TCP_NO_RESPONSE ->
+                    "Профиль принят ядром. TCP-проверка не ответила, но ручной запуск VPN всё равно разрешён."
+                ping?.status == CandidateProbeStatus.TCP_RESPONDED ||
+                    ping?.status == CandidateProbeStatus.UDP_UNVERIFIED ->
+                    "Профиль принят ядром. Реальная работа VPN подтверждается только после запуска туннеля."
+                else -> "Нажми «ПОДКЛЮЧИТЬ» на главной для полной проверки VPN-туннеля."
             }
             row.addView(text(healthDetail, 9.5f, palette.muted).apply {
                 maxLines = 2
@@ -531,6 +548,7 @@ class ServersActivity : Activity() {
                     maxConcurrent = 48,
                     timeoutMs = timeoutMs,
                     connectTimeoutMs = 1_700,
+                    context = applicationContext,
                     onProgress = { completed, total ->
                         if (completed == total || completed % 5 == 0) {
                             runOnUiThread {
@@ -555,9 +573,10 @@ class ServersActivity : Activity() {
                     val priority = mapOf(
                         CandidateProbeStatus.TCP_RESPONDED to 0,
                         CandidateProbeStatus.UDP_UNVERIFIED to 1,
-                        CandidateProbeStatus.NOT_CHECKED to 2,
-                        CandidateProbeStatus.INVALID_PROFILE to 3,
-                        CandidateProbeStatus.TCP_NO_RESPONSE to 4
+                        CandidateProbeStatus.TCP_NO_RESPONSE to 2,
+                        CandidateProbeStatus.NOT_CHECKED to 3,
+                        CandidateProbeStatus.CORE_REJECTED to 4,
+                        CandidateProbeStatus.INVALID_PROFILE to 5
                     )
                     ordered = results.sortedWith(
                         compareBy<CandidateProbeResult>(
@@ -568,14 +587,16 @@ class ServersActivity : Activity() {
                     val reachable = results.count { it.status == CandidateProbeStatus.TCP_RESPONDED }
                     val noResponse = results.count { it.status == CandidateProbeStatus.TCP_NO_RESPONSE }
                     val udp = results.count { it.status == CandidateProbeStatus.UDP_UNVERIFIED }
+                    val coreRejected = results.count { it.status == CandidateProbeStatus.CORE_REJECTED }
                     val invalid = results.count { it.status == CandidateProbeStatus.INVALID_PROFILE }
                     val notChecked = results.count { it.status == CandidateProbeStatus.NOT_CHECKED }
-                    probeSummary = "TCP ответ: $reachable · без ответа: $noResponse · UDP: $udp · не завершено: $notChecked"
+                    val coreAccepted = reachable + noResponse + udp
+                    probeSummary = "ядро приняло: $coreAccepted · TCP: $reachable · UDP: $udp · без TCP: $noResponse · отклонено: $coreRejected"
                     visibleCount = maxOf(visibleCount, pageSize)
                     renderList()
                     Toast.makeText(
                         this,
-                        "Проверено: $reachable TCP-ответов, $noResponse без ответа, $udp UDP-узлов, $invalid ошибок профиля, $notChecked не завершено.",
+                        "Ядро NOVA приняло профилей: $coreAccepted. TCP ответ: $reachable; TCP без ответа: $noResponse (ручной запуск разрешён); UDP: $udp; ядро отклонило: $coreRejected; формат ошибки: $invalid; не завершено: $notChecked.",
                         Toast.LENGTH_LONG
                     ).show()
                 }.onFailure { error ->

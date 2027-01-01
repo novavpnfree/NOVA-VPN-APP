@@ -10,8 +10,8 @@ android {
         applicationId = "com.nova.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.4.9"
+        versionCode = 32
+        versionName = "0.5.0"
     }
 
     buildFeatures {

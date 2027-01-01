@@ -204,32 +204,43 @@ class NetworkSettingsActivity : Activity() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         connectionCard.addView(dnsInput, margin(bottom = 8))
-        val dnsPresetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val dnsPresetContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
         val dnsPresets = listOf(
             Triple("ЯНДЕКС", "77.88.8.8", "77.88.8.1"),
             Triple("GOOGLE", "8.8.8.8", "8.8.4.4"),
-            Triple("CLOUDFLARE", "1.1.1.1", "1.0.0.1")
+            Triple("CLOUDFLARE", "1.1.1.1", "1.0.0.1"),
+            Triple("QUAD9", "9.9.9.9", "149.112.112.112"),
+            Triple("ADGUARD", "94.140.14.14", "94.140.15.15"),
+            Triple("OPENDNS", "208.67.222.222", "208.67.220.220")
         )
-        dnsPresets.forEachIndexed { index, preset ->
-            val presetButton = button(preset.first).apply {
-                textSize = 8.5f
-                minHeight = dp(36)
-                minimumHeight = dp(36)
-                setPadding(dp(3), 0, dp(3), 0)
-                setOnClickListener {
-                    dnsInput.setText(preset.second + "\n" + preset.third)
-                    persistSettings()
-                    Toast.makeText(this@NetworkSettingsActivity, "DNS: " + preset.first, Toast.LENGTH_SHORT).show()
-                }
+        dnsPresets.chunked(3).forEachIndexed { rowIndex, rowPresets ->
+            val dnsPresetRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            dnsPresetRow.addView(presetButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                if (index > 0) marginStart = dp(5)
+            rowPresets.forEachIndexed { index, preset ->
+                val presetButton = button(preset.first).apply {
+                    textSize = 8.2f
+                    minHeight = dp(36)
+                    minimumHeight = dp(36)
+                    setPadding(dp(3), 0, dp(3), 0)
+                    setOnClickListener {
+                        dnsInput.setText(preset.second + "\n" + preset.third)
+                        persistSettings()
+                        Toast.makeText(this@NetworkSettingsActivity, "DNS: " + preset.first, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                dnsPresetRow.addView(presetButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    if (index > 0) marginStart = dp(5)
+                })
+            }
+            dnsPresetContainer.addView(dnsPresetRow, LinearLayout.LayoutParams(-1, dp(38)).apply {
+                if (rowIndex > 0) topMargin = dp(5)
             })
         }
-        connectionCard.addView(dnsPresetRow, margin(bottom = 9))
+        connectionCard.addView(dnsPresetContainer, margin(bottom = 9))
         optimizeUnstableSwitch = switchRow(
             "Оптимизация нестабильных сетей",
             initialConnectionPreferences.optimizeUnstableNetworks
