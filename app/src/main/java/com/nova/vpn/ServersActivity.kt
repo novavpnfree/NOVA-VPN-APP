@@ -45,6 +45,7 @@ class ServersActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var countText: TextView
     private lateinit var autoButton: Button
+    private lateinit var countryButton: Button
     private lateinit var checkButton: Button
     private lateinit var refreshButton: Button
     private lateinit var blacklistButton: Button
@@ -98,6 +99,12 @@ class ServersActivity : Activity() {
             bottomMargin = dp(11)
         })
         autoButton.setOnClickListener { toggleAutoSelection() }
+
+        countryButton = button("")
+        content.addView(countryButton, LinearLayout.LayoutParams(-1, dp(43)).apply {
+            bottomMargin = dp(9)
+        })
+        countryButton.setOnClickListener { chooseServerCountry() }
 
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         blacklistButton = button("ЧЁРНЫЙ СПИСОК")
@@ -205,6 +212,7 @@ class ServersActivity : Activity() {
         )
         updateModeButtons()
         updateAutoButton()
+        updateCountryButton()
         updateFilterButtons()
         setContentView(root)
     }
@@ -228,6 +236,47 @@ class ServersActivity : Activity() {
         autoButton.text = if (enabled) "✓ АВТО · ВКЛЮЧЕНО" else "АВТО · ВЫКЛЮЧЕНО"
         autoButton.setTextColor(if (enabled) palette.text else palette.muted)
         autoButton.alpha = if (enabled) 1f else 0.78f
+    }
+
+    private fun updateCountryButton() {
+        if (!::countryButton.isInitialized) return
+        val selected = ServerCountryRoutingStore.load(this)?.let { code ->
+            ServerCountryCatalog.countries.firstOrNull { it.code == code }
+        }
+        countryButton.text = selected?.let {
+            "СТРАНА: ${it.flag} ${it.title} · АВТОПОИСК"
+        } ?: "СТРАНА: ЛЮБАЯ · АВТОПОИСК"
+        countryButton.setTextColor(if (selected != null) palette.text else palette.muted)
+    }
+
+    private fun chooseServerCountry() {
+        val countries = ServerCountryCatalog.countries.sortedBy { it.title }
+        val labels = listOf("Любая страна · обычный автовыбор") +
+            countries.map { "${it.flag}  ${it.title}" }
+        val selectedCode = ServerCountryRoutingStore.load(this)
+        val selectedIndex = if (selectedCode == null) 0 else
+            countries.indexOfFirst { it.code == selectedCode }.let { if (it < 0) 0 else it + 1 }
+
+        AlertDialog.Builder(this)
+            .setTitle("СТРАНА VPN-ВЫХОДА")
+            .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, which ->
+                val code = if (which == 0) null else countries[which - 1].code
+                ServerCountryRoutingStore.save(this, code)
+                ConnectionStore.select(this, null)
+                ConnectionStore.setAutoSelectionEnabled(this, true)
+                updateAutoButton()
+                updateCountryButton()
+                renderList()
+                Toast.makeText(
+                    this,
+                    if (code == null) "Обычный автовыбор включён."
+                    else "Автопоиск рабочих серверов: ${countries[which - 1].title}.",
+                    Toast.LENGTH_LONG
+                ).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("ЗАКРЫТЬ", null)
+            .show()
     }
 
     private fun changeMode(newMode: SubscriptionMode) {
@@ -285,7 +334,10 @@ class ServersActivity : Activity() {
                 loading = false
                 result.onSuccess { connections ->
                     candidates = connections
-                    ordered = connections
+                    ordered = connections.sortedWith(
+                        compareBy<SavedConnection> { serverCountrySortKey(it) }
+                            .thenBy { it.name.lowercase() }
+                    )
                     visibleCount = pageSize
                     probeSummary = ""
                     updateModeButtons()
@@ -310,6 +362,11 @@ class ServersActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun serverCountrySortKey(server: SavedConnection): String {
+        val location = ServerCountryCatalog.detect(server.name + " " + server.source)
+        return location?.title ?: "ZZZ"
     }
 
     private fun isLteServer(server: SavedConnection): Boolean {
@@ -418,7 +475,7 @@ class ServersActivity : Activity() {
                 health?.state == ServerHealthState.INTERNET_FAILED ||
                     health?.state == ServerHealthState.INTERNET_AND_TELEGRAM_FAILED -> "ТРАФИК НЕ ПРОШЁЛ"
                 health?.state == ServerHealthState.CONFIG_INVALID -> "ОШИБКА ПРОФИЛЯ"
-                health?.state == ServerHealthState.COUNTRY_EXCLUDED -> "СТРАНА ИСКЛЮЧЕНА"
+                health?.state == ServerHealthState.COUNTRY_MISMATCH -> "ДРУГАЯ СТРАНА"
                 health?.state == ServerHealthState.COUNTRY_UNVERIFIED -> "СТРАНА НЕ ПОДТВЕРЖДЕНА"
                 ping?.status == CandidateProbeStatus.TCP_RESPONDED -> "ЯДРО ПРИНЯЛО · TCP OK"
                 ping?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> "ЯДРО ПРИНЯЛО · TCP НЕТ"
@@ -441,6 +498,14 @@ class ServersActivity : Activity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
             row.addView(titleRow)
+
+            val detectedCountry = ServerCountryCatalog.detect(server.name + " " + server.source)
+            row.addView(text(
+                detectedCountry?.let { "ЛОКАЦИЯ · ${it.flag} ${it.title}" } ?: "ЛОКАЦИЯ · НЕ ОПРЕДЕЛЕНА",
+                9.2f,
+                if (detectedCountry != null) palette.accent else palette.muted,
+                detectedCountry != null
+            ).apply { setPadding(0, dp(4), 0, 0) })
 
             val profileText = when {
                 unsupportedXhttp -> "VLESS · XHTTP · требуется поддержка в ядре"
