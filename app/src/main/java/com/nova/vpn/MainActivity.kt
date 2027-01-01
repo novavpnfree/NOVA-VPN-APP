@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     private lateinit var locationHintText: TextView
     private var firstRunBootstrapRequired = false
     private var bootstrapConfigReady = false
+    private var bootstrapConfigsLoaded = false
     private var bootstrapMapReady = false
     private var bootstrapMapLoaded = false
     private var startupOverlay: FrameLayout? = null
@@ -382,10 +383,12 @@ class MainActivity : Activity() {
                 bootstrapConfigReady = true
                 updateNodeCount(force = true)
                 result.onSuccess {
+                    bootstrapConfigsLoaded = it.checkedSources > 0
                     startupOverlayDetail?.text =
-                        if (it.checkedSources > 0) "Серверные конфигурации загружены. Жду готовность карты…"
+                        if (bootstrapConfigsLoaded) "Серверные конфигурации загружены. Жду готовность карты…"
                         else "Источники пока недоступны. Подготавливаю карту; обновить подписки можно позже."
                 }.onFailure {
+                    bootstrapConfigsLoaded = false
                     startupOverlayDetail?.text = "Не удалось загрузить конфигурации. Подготавливаю карту; обновить подписки можно позже."
                 }
                 updateFirstRunBootstrapUi()
@@ -395,14 +398,21 @@ class MainActivity : Activity() {
 
     private fun updateFirstRunBootstrapUi() {
         if (!firstRunBootstrapRequired || !bootstrapConfigReady || !bootstrapMapReady) return
-        val message = if (bootstrapMapLoaded) {
-            "Готово. Серверы и офлайн-карта подготовлены."
-        } else {
-            "Список серверов готов. Карта недоступна на этом устройстве."
+        val message = when {
+            bootstrapConfigsLoaded && bootstrapMapLoaded ->
+                "Готово. Серверные конфигурации и офлайн-карта подготовлены."
+            !bootstrapConfigsLoaded && bootstrapMapLoaded ->
+                "Офлайн-карта готова, но конфигурации загрузить не удалось. Проверь интернет и обнови подписки."
+            bootstrapConfigsLoaded ->
+                "Конфигурации загружены, но карта недоступна на этом устройстве."
+            else ->
+                "Первичная загрузка не завершилась. Можно повторить её кнопкой обновления подписок."
         }
         startupOverlayDetail?.text = message
-        getSharedPreferences("nova_first_launch", MODE_PRIVATE)
-            .edit().putBoolean("bootstrap_complete", true).apply()
+        if (bootstrapConfigsLoaded) {
+            getSharedPreferences("nova_first_launch", MODE_PRIVATE)
+                .edit().putBoolean("bootstrap_complete", true).apply()
+        }
         startupOverlay?.animate()?.alpha(0f)?.setDuration(240L)?.withEndAction {
             val overlay = startupOverlay
             (overlay?.parent as? android.view.ViewGroup)?.removeView(overlay)
@@ -425,7 +435,7 @@ class MainActivity : Activity() {
         serverScreenOpening = true
         try {
             startActivity(Intent(this, ServersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            overridePendingTransition(0, 0)
         } catch (error: RuntimeException) {
             serverScreenOpening = false
             android.util.Log.e("NOVA", "Не удалось открыть экран серверов", error)
