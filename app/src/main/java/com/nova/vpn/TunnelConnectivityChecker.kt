@@ -56,22 +56,42 @@ object TunnelConnectivityChecker {
         }
 
         var internetAvailable = false
-        var telegramAvailable = false
+        var telegramResponses = 0
+        val requiredTelegramResponses = minOf(2, probes.count { it.telegram })
         try {
             repeat(probes.size) {
-                if (isCancelled()) return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
+                if (isCancelled()) return TunnelConnectivityResult(
+                    internetAvailable,
+                    telegramResponses >= requiredTelegramResponses,
+                    elapsedMs(startedAt)
+                )
                 val remaining = deadline - System.nanoTime()
-                if (remaining <= 0L) return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
+                if (remaining <= 0L) return TunnelConnectivityResult(
+                    internetAvailable,
+                    telegramResponses >= requiredTelegramResponses,
+                    elapsedMs(startedAt)
+                )
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS)
-                    ?: return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
+                    ?: return TunnelConnectivityResult(
+                        internetAvailable,
+                        telegramResponses >= requiredTelegramResponses,
+                        elapsedMs(startedAt)
+                    )
                 val outcome = runCatching { future.get() }.getOrNull() ?: return@repeat
-                if (outcome.first) telegramAvailable = telegramAvailable || outcome.second
-                else internetAvailable = internetAvailable || outcome.second
-                if (internetAvailable && telegramAvailable) {
+                if (outcome.first) {
+                    if (outcome.second) telegramResponses++
+                } else {
+                    internetAvailable = internetAvailable || outcome.second
+                }
+                if (internetAvailable && telegramResponses >= requiredTelegramResponses) {
                     return TunnelConnectivityResult(true, true, elapsedMs(startedAt))
                 }
             }
-            return TunnelConnectivityResult(internetAvailable, telegramAvailable, elapsedMs(startedAt))
+            return TunnelConnectivityResult(
+                internetAvailable,
+                telegramResponses >= requiredTelegramResponses,
+                elapsedMs(startedAt)
+            )
         } finally {
             futures.forEach { if (!it.isDone) it.cancel(true) }
             pool.shutdownNow()

@@ -34,7 +34,7 @@ class ServersActivity : Activity() {
     private var pinging = false
     private var searchQuery = ""
     private var loadRequestId = 0
-    private var visibleCount = 30
+    private var visibleCount = 20
     private val pageSize = 20
 
     private lateinit var list: LinearLayout
@@ -76,11 +76,11 @@ class ServersActivity : Activity() {
 
         content.addView(text("СЕРВЕРЫ", 25f, palette.text, true))
         content.addView(text(
-            "Авто проверяет запуск VPN, интернет и Telegram. TCP-кнопка проверяет только порт.",
+            "Авто выбирает сервер. Полная проверка запускает туннель и проверяет интернет и Telegram; TCP измеряет только порт.",
             11f, palette.muted
         ).apply { setPadding(0, dp(4), 0, dp(10)) })
 
-        autoButton = button("✓ АВТО · ПОЛНАЯ ПРОВЕРКА")
+        autoButton = button("✓ АВТОВЫБОР СЕРВЕРА")
         content.addView(autoButton, LinearLayout.LayoutParams(-1, dp(48)).apply {
             bottomMargin = dp(11)
         })
@@ -149,7 +149,7 @@ class ServersActivity : Activity() {
         countText = text("Серверов: 0", 12f, palette.muted, true)
         actionRow.addView(countText, LinearLayout.LayoutParams(0, dp(44), 1f))
         pingButton = button("TCP")
-        vpnCheckButton = button("VPN-ТЕСТ")
+        vpnCheckButton = button("ПРОВЕРКА VPN")
         refreshButton = button("↻")
         actionRow.addView(pingButton, LinearLayout.LayoutParams(dp(58), dp(42)).apply { marginStart = dp(3) })
         actionRow.addView(vpnCheckButton, LinearLayout.LayoutParams(dp(82), dp(42)).apply { marginStart = dp(3) })
@@ -311,7 +311,7 @@ class ServersActivity : Activity() {
             if (searchQuery.isBlank()) "" else " · найдено"
         val selectedId = ConnectionStore.selectedId(this)
         val activeId = VpnStatus.activeConnectionId.value
-        autoButton.text = if (selectedId == null) "✓ АВТО · ПОЛНАЯ ПРОВЕРКА" else "АВТО · ПОЛНАЯ ПРОВЕРКА"
+        autoButton.text = if (selectedId == null) "✓ АВТОВЫБОР СЕРВЕРА" else "АВТОВЫБОР СЕРВЕРА"
         if (filtered.isEmpty()) {
             list.addView(card().apply {
                 addView(text(
@@ -407,7 +407,7 @@ class ServersActivity : Activity() {
                     "UDP/QUIC нельзя оценить обычным TCP-пингом; нужна попытка VPN-подключения."
                 CandidateProbeStatus.INVALID_PROFILE -> "Не удалось разобрать ссылку этого сервера."
                 CandidateProbeStatus.NOT_CHECKED -> "Проверка порта не завершилась вовремя; состояние неизвестно."
-                null -> "Нажми «VPN-ТЕСТ» для реальной попытки запуска туннеля."
+                null -> "Нажми «ПРОВЕРКА VPN», чтобы запустить туннель и проверить доступность сервисов."
             }
             row.addView(text(detail, 9.5f, palette.muted).apply {
                 setPadding(0, dp(3), 0, dp(2))

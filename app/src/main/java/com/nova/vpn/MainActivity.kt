@@ -515,8 +515,8 @@ class MainActivity : Activity() {
                     val udpUnverified = probeReport.count { it.status == CandidateProbeStatus.UDP_UNVERIFIED }
                     val notChecked = probeReport.count { it.status == CandidateProbeStatus.NOT_CHECKED }
                     publish(
-                        "TCP ответили: ${pingResults.size} · без ответа: $noTcpReply · UDP: $udpUnverified · не проверены: $notChecked. " +
-                            "Неответившие тоже остаются в очереди полной проверки VPN."
+                        "Предварительный TCP-порт: открыт у ${pingResults.size} · без ответа: $noTcpReply · UDP: $udpUnverified · неизвестно: $notChecked. " +
+                            "Это не подтверждает работу VPN; каждый кандидат дальше проверяется запуском туннеля, интернетом и Telegram."
                     )
                 }
 
