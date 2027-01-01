@@ -178,7 +178,8 @@ object SubscriptionManager {
         context: Context,
         mode: SubscriptionMode = loadMode(context)
     ): RefreshResult {
-        val selectedSources = sourcesFor(mode) + UserSubscriptionStore.load(context).filter { it.mode == mode }
+        // Fetch both lists together; source names retain their separate ЧС / БС scopes.
+        val selectedSources = allSources + UserSubscriptionStore.load(context)
         val pool = Executors.newFixedThreadPool(8)
         val futures = try {
             pool.invokeAll(
@@ -194,6 +195,7 @@ object SubscriptionManager {
 
         var checked = 0
         var errors = 0
+        val checkedModes = linkedSetOf<SubscriptionMode>()
         val failed = mutableListOf<String>()
         val imports = ArrayList<ImportedConnectionInput>()
 
@@ -209,6 +211,7 @@ object SubscriptionManager {
                 continue
             }
             checked++
+            checkedModes += downloaded.source.mode
             for (link in downloaded.links) {
                 try {
                     val profile = ConnectionProfileParser.parse(link)
@@ -226,9 +229,12 @@ object SubscriptionManager {
         }
 
         val added = ConnectionStore.addImportedBatch(context, imports)
-        if (checked > 0) {
-            context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE)
-                .edit().putLong("last_refresh_${mode.preferenceValue}", System.currentTimeMillis()).apply()
+        if (checkedModes.isNotEmpty()) {
+            val edit = context.getSharedPreferences("nova_subscriptions", Context.MODE_PRIVATE).edit()
+            checkedModes.forEach { checkedMode ->
+                edit.putLong("last_refresh_${checkedMode.preferenceValue}", System.currentTimeMillis())
+            }
+            edit.apply()
         }
         return RefreshResult(
             added = added,
@@ -467,7 +473,8 @@ object SubscriptionManager {
         protectSocket: ((Socket) -> Boolean)? = null,
         maxConcurrent: Int = 48,
         timeoutMs: Long = 8_000L,
-        connectTimeoutMs: Int = 1_600
+        connectTimeoutMs: Int = 1_600,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null
     ): List<CandidateProbeResult> {
         if (candidates.isEmpty()) return emptyList()
         val workers = maxConcurrent.coerceAtLeast(1).coerceAtMost(candidates.size)
@@ -515,6 +522,7 @@ object SubscriptionManager {
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
                 completed++
                 runCatching { future.get() }.getOrNull()?.let { completedById[it.connection.id] = it }
+                onProgress?.invoke(completed, futures.size)
             }
             return candidates.map { candidate ->
                 completedById[candidate.id]

@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 class ServersActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
     private val executor = Executors.newSingleThreadExecutor()
+    private val probeExecutor = Executors.newSingleThreadExecutor()
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRenderTask: Runnable? = null
 
@@ -37,6 +38,9 @@ class ServersActivity : Activity() {
     private var searchQuery = ""
     private var quickFilter = QuickFilter.ALL
     private var loading = false
+    private var probingAll = false
+    private var initialFetchAttempted = false
+    private var probeSummary = ""
 
     private lateinit var list: LinearLayout
     private lateinit var countText: TextView
@@ -85,7 +89,7 @@ class ServersActivity : Activity() {
 
         content.addView(text("СЕРВЕРЫ", 24f, palette.text, true))
         content.addView(text(
-            "Выбери сервер вручную или включи автоматический подбор. Проверка запускает именно выбранный узел.",
+            "ЧС и БС загружаются раздельно. «Пинг всех» замеряет доступность портов каждого узла текущего списка, не запуская VPN.",
             11f, palette.muted
         ).apply { setPadding(0, dp(4), 0, dp(11)) })
 
@@ -162,7 +166,7 @@ class ServersActivity : Activity() {
         }
         countText = text("Серверов: 0", 11.5f, palette.muted, true)
         actionRow.addView(countText, LinearLayout.LayoutParams(0, dp(44), 1f))
-        checkButton = button("ПРОВЕРИТЬ").apply {
+        checkButton = button("ПИНГ ВСЕ").apply {
             textSize = 9.5f
             minHeight = dp(42)
             setPadding(dp(7), 0, dp(7), 0)
@@ -179,7 +183,7 @@ class ServersActivity : Activity() {
             marginStart = dp(5)
         })
         content.addView(actionRow, margin(bottom = 10))
-        checkButton.setOnClickListener { checkSelectedServer() }
+        checkButton.setOnClickListener { checkAllServers() }
         refreshButton.setOnClickListener { refreshSubscriptions() }
 
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -283,8 +287,15 @@ class ServersActivity : Activity() {
                     candidates = connections
                     ordered = connections
                     visibleCount = pageSize
+                    probeSummary = ""
                     updateModeButtons()
                     renderList()
+                    if (connections.isEmpty() && !initialFetchAttempted &&
+                        SubscriptionManager.lastRefresh(this, requestedMode) == 0L
+                    ) {
+                        initialFetchAttempted = true
+                        refreshSubscriptions()
+                    }
                 }.onFailure { error ->
                     candidates = emptyList()
                     ordered = emptyList()
@@ -349,6 +360,9 @@ class ServersActivity : Activity() {
         countText.text = "Серверов: \${filtered.size}" +
             if (searchQuery.isBlank()) "" else " · найдено"
         autoButton.text = if (autoEnabled) "✓ АВТО · ВКЛЮЧЕНО" else "АВТО · ВЫКЛЮЧЕНО"
+        if (probeSummary.isNotBlank() && searchQuery.isBlank()) {
+            countText.text = countText.text.toString() + " · " + probeSummary
+        }
 
         if (filtered.isEmpty()) {
             list.addView(card().apply {
@@ -376,6 +390,7 @@ class ServersActivity : Activity() {
             val unsupportedXhttp = profile is VlessProfile &&
                 profile.network?.equals("xhttp", ignoreCase = true) == true
             val health = ServerHealthStore.load(this, server.id)
+            val ping = ServerPingStore.load(this, server.id)
 
             val row = card(isSelected).apply {
                 orientation = LinearLayout.VERTICAL
@@ -427,6 +442,25 @@ class ServersActivity : Activity() {
             row.addView(text(profileText, 10f, if (unsupportedXhttp) palette.warning else palette.muted)
                 .apply { setPadding(0, dp(4), 0, dp(1)) })
 
+            val pingLabel = ping?.let {
+                when (it.status) {
+                    CandidateProbeStatus.TCP_RESPONDED -> "TCP · ${it.latencyMs ?: "?"} мс"
+                    CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP · НЕТ ОТВЕТА"
+                    CandidateProbeStatus.UDP_UNVERIFIED -> "UDP · TCP-ПИНГ НЕПРИМЕНИМ"
+                    CandidateProbeStatus.INVALID_PROFILE -> "ПРОФИЛЬ · ОШИБКА ФОРМАТА"
+                    CandidateProbeStatus.NOT_CHECKED -> "ПИНГ · НЕ ЗАВЕРШЁН"
+                }
+            }
+            if (pingLabel != null) {
+                val pingColor = when (ping?.status) {
+                    CandidateProbeStatus.TCP_RESPONDED -> palette.success
+                    CandidateProbeStatus.UDP_UNVERIFIED -> palette.accent
+                    else -> palette.warning
+                }
+                row.addView(text(pingLabel, 9.5f, pingColor, true)
+                    .apply { setPadding(0, dp(4), 0, dp(1)) })
+            }
+
             val healthDetail = health?.detail ?: when {
                 unsupportedXhttp -> "Этот профиль не сможет подключиться с текущей версией ядра."
                 else -> "Полная проверка запускает этот узел и проверяет интернет и доступность Telegram."
@@ -468,37 +502,87 @@ class ServersActivity : Activity() {
         }
     }
 
-    private fun checkSelectedServer() {
-        val selectedId = ConnectionStore.selectedId(this)
-        if (ConnectionStore.autoSelectionEnabled(this) || selectedId.isNullOrBlank()) {
-            Toast.makeText(this, "Сначала выключи АВТО и выбери конкретный сервер.", Toast.LENGTH_LONG).show()
+    private fun checkAllServers() {
+        if (probingAll || loading) return
+        val snapshot = candidates.toList()
+        if (snapshot.isEmpty()) {
+            if (!initialFetchAttempted) {
+                initialFetchAttempted = true
+                refreshSubscriptions()
+            } else {
+                Toast.makeText(this, "В режиме ${mode.shortTitle} пока нет серверов. Обнови подписки.", Toast.LENGTH_LONG).show()
+            }
             return
         }
-        val state = VpnStatus.state.value
-        val connectedNow = state == VpnConnectionState.CONNECTED ||
-            state == VpnConnectionState.CONNECTING ||
-            state == VpnConnectionState.VERIFYING
 
-        fun launchCheck() {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_RUN_SELECTED_CHECK, true)
-                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            startActivity(intent)
-            overridePendingTransition(0, 0)
-        }
+        probingAll = true
+        checkButton.isEnabled = false
+        checkButton.text = "ПИНГ…"
+        probeSummary = ""
+        countText.text = "Проверяю 0 из ${snapshot.size} серверов…"
+        val timeoutMs = (((snapshot.size + 47) / 48).coerceAtLeast(1) * 2_500L + 6_000L)
+            .coerceIn(12_000L, 90_000L)
 
-        if (connectedNow && VpnStatus.activeConnectionId.value != selectedId) {
-            AlertDialog.Builder(this)
-                .setTitle("Проверить выбранный сервер?")
-                .setMessage(
-                    "Текущее VPN-подключение будет заменено. NOVA проверит только выбранный узел: запуск туннеля, интернет и Telegram. Автоподбор не включится."
+        probeExecutor.execute {
+            val scan = runCatching {
+                SubscriptionManager.probeCandidates(
+                    candidates = snapshot,
+                    protectSocket = { socket -> AutoVlessVpnService.protectProbeSocket(socket) },
+                    maxConcurrent = 48,
+                    timeoutMs = timeoutMs,
+                    connectTimeoutMs = 1_700,
+                    onProgress = { completed, total ->
+                        if (completed == total || completed % 5 == 0) {
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed && probingAll) {
+                                    countText.text = "Проверяю серверы: $completed / $total…"
+                                }
+                            }
+                        }
+                    }
                 )
-                .setNegativeButton("ОТМЕНА", null)
-                .setPositiveButton("ПРОВЕРИТЬ") { _, _ -> launchCheck() }
-                .show()
-        } else {
-            launchCheck()
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                probingAll = false
+                checkButton.isEnabled = true
+                checkButton.text = "ПИНГ ВСЕ"
+                scan.onSuccess { results ->
+                    results.forEach { result ->
+                        ServerPingStore.save(this, result.connection.id, result.status, result.latencyMs)
+                    }
+                    val priority = mapOf(
+                        CandidateProbeStatus.TCP_RESPONDED to 0,
+                        CandidateProbeStatus.UDP_UNVERIFIED to 1,
+                        CandidateProbeStatus.NOT_CHECKED to 2,
+                        CandidateProbeStatus.INVALID_PROFILE to 3,
+                        CandidateProbeStatus.TCP_NO_RESPONSE to 4
+                    )
+                    ordered = results.sortedWith(
+                        compareBy<CandidateProbeResult>(
+                            { priority[it.status] ?: 5 },
+                            { it.latencyMs ?: Long.MAX_VALUE }
+                        )
+                    ).map { it.connection }
+                    val reachable = results.count { it.status == CandidateProbeStatus.TCP_RESPONDED }
+                    val noResponse = results.count { it.status == CandidateProbeStatus.TCP_NO_RESPONSE }
+                    val udp = results.count { it.status == CandidateProbeStatus.UDP_UNVERIFIED }
+                    val invalid = results.count { it.status == CandidateProbeStatus.INVALID_PROFILE }
+                    val notChecked = results.count { it.status == CandidateProbeStatus.NOT_CHECKED }
+                    probeSummary = "TCP ответ: $reachable · без ответа: $noResponse · UDP: $udp · не завершено: $notChecked"
+                    visibleCount = maxOf(visibleCount, pageSize)
+                    renderList()
+                    Toast.makeText(
+                        this,
+                        "Проверено: $reachable TCP-ответов, $noResponse без ответа, $udp UDP-узлов, $invalid ошибок профиля, $notChecked не завершено.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { error ->
+                    Toast.makeText(this, "Проверка не завершена: ${error.message ?: "ошибка"}", Toast.LENGTH_LONG).show()
+                    renderList()
+                }
+            }
         }
     }
 
@@ -596,6 +680,7 @@ class ServersActivity : Activity() {
         searchRenderTask?.let { searchHandler.removeCallbacks(it) }
         loadRequestId++
         executor.shutdownNow()
+        probeExecutor.shutdownNow()
         super.onDestroy()
     }
 }
