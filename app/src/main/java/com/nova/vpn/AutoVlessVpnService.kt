@@ -62,6 +62,16 @@ class AutoVlessVpnService :
         private const val NOTIFICATION_CHANNEL_ID = "autovless_vpn"
         private const val NOTIFICATION_ID = 1001
 
+        @Volatile
+        private var liveService: AutoVlessVpnService? = null
+
+        /**
+         * Keep all-server TCP probes on the physical network while VPN is active.
+         * When the service is not running, sockets use the normal Android route.
+         */
+        fun protectProbeSocket(socket: Socket): Boolean =
+            liveService?.protect(socket) ?: true
+
         fun start(
             context: Context,
             config: String,
@@ -153,6 +163,7 @@ class AutoVlessVpnService :
 
     override fun onCreate() {
         super.onCreate()
+        liveService = this
 
         createNotificationChannel()
 
@@ -642,6 +653,7 @@ class AutoVlessVpnService :
         }
 
         executor.shutdownNow()
+        if (liveService === this) liveService = null
 
         super.onDestroy()
     }

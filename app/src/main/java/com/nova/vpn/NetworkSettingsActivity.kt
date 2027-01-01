@@ -204,6 +204,32 @@ class NetworkSettingsActivity : Activity() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         connectionCard.addView(dnsInput, margin(bottom = 8))
+        val dnsPresetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dnsPresets = listOf(
+            Triple("ЯНДЕКС", "77.88.8.8", "77.88.8.1"),
+            Triple("GOOGLE", "8.8.8.8", "8.8.4.4"),
+            Triple("CLOUDFLARE", "1.1.1.1", "1.0.0.1")
+        )
+        dnsPresets.forEachIndexed { index, preset ->
+            val presetButton = button(preset.first).apply {
+                textSize = 8.5f
+                minHeight = dp(36)
+                minimumHeight = dp(36)
+                setPadding(dp(3), 0, dp(3), 0)
+                setOnClickListener {
+                    dnsInput.setText(preset.second + "\n" + preset.third)
+                    persistSettings()
+                    Toast.makeText(this@NetworkSettingsActivity, "DNS: " + preset.first, Toast.LENGTH_SHORT).show()
+                }
+            }
+            dnsPresetRow.addView(presetButton, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                if (index > 0) marginStart = dp(5)
+            })
+        }
+        connectionCard.addView(dnsPresetRow, margin(bottom = 9))
         optimizeUnstableSwitch = switchRow(
             "Оптимизация нестабильных сетей",
             initialConnectionPreferences.optimizeUnstableNetworks
@@ -693,19 +719,111 @@ class NetworkSettingsActivity : Activity() {
     }
 
     private fun chooseTlsFingerprint() {
-        val values = TlsFingerprintCatalog.values
-        val titles = values.map { TlsFingerprintCatalog.title(it) }.toTypedArray()
-        val selectedIndex = values.indexOf(TlsFingerprintCatalog.normalize(tlsFingerprint)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("TLS ClientHello · профиль")
-            .setSingleChoiceItems(titles, selectedIndex) { dialog, which ->
-                tlsFingerprint = values[which]
-                tlsFingerprintButton.text = "Отпечаток: " + TlsFingerprintCatalog.title(tlsFingerprint)
+        val dialog = Dialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.panelLight, palette.panel)
+            ).apply {
+                cornerRadius = dp(27).toFloat()
+                setStroke(dp(1), palette.border)
+            }
+        }
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0x667F8292)
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        root.addView(handle, LinearLayout.LayoutParams(dp(38), dp(5)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(15)
+        })
+        root.addView(text("TLS CLIENTHELLO", 18f, white, true))
+        root.addView(text(
+            "Выбери профиль отпечатка. Он применяется только к TLS-подключениям.",
+            11f, muted
+        ).apply { setPadding(0, dp(5), 0, dp(11)) })
+
+        val descriptions = mapOf(
+            "chrome" to "Chrome · desktop",
+            "firefox" to "Firefox · desktop",
+            "edge" to "Microsoft Edge",
+            "safari" to "Safari · Apple",
+            "360" to "360 Browser",
+            "qq" to "QQ Browser",
+            "ios" to "iOS · mobile",
+            "android" to "Android · mobile",
+            "random" to "Выбрать один из профилей случайно",
+            "randomized" to "Случайный ClientHello"
+        )
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val options = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val selectedProfile = TlsFingerprintCatalog.normalize(tlsFingerprint)
+        TlsFingerprintCatalog.values.forEach { value ->
+            val selected = value == selectedProfile
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(13), dp(10), dp(13), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(if (selected) palette.panelLight else 0x00000000)
+                    cornerRadius = dp(15).toFloat()
+                    setStroke(dp(1), if (selected) palette.accent else palette.border)
+                }
+                isClickable = true
+                isFocusable = true
+            }
+            val icon = TextView(this).apply {
+                text = if (selected) "✓" else "○"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(if (selected) palette.accent else muted)
+            }
+            row.addView(icon, LinearLayout.LayoutParams(dp(28), dp(30)))
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            labels.addView(text(TlsFingerprintCatalog.title(value), 13f, white, true))
+            labels.addView(text(descriptions[value] ?: "TLS-профиль", 10f, muted)
+                .apply { setPadding(0, dp(3), 0, 0) })
+            row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = dp(8)
+            })
+            options.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply {
+                bottomMargin = dp(5)
+            })
+            row.setOnClickListener {
+                tlsFingerprint = value
+                tlsFingerprintButton.text = "Отпечаток: " + TlsFingerprintCatalog.title(value)
                 persistSettings()
                 dialog.dismiss()
             }
-            .setNegativeButton("ОТМЕНА", null)
-            .show()
+        }
+        scroll.addView(options)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, dp(360)))
+        val close = button("ГОТОВО")
+        root.addView(close, LinearLayout.LayoutParams(-1, dp(42)).apply {
+            topMargin = dp(8)
+        })
+        close.setOnClickListener { dialog.dismiss() }
+
+        dialog.setContentView(root)
+        dialog.setCancelable(true)
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setGravity(Gravity.BOTTOM)
+        dialog.window?.setDimAmount(0.58f)
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
     }
 
     private fun chooseTheme() {
