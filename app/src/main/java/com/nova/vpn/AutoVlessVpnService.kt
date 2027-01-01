@@ -1701,12 +1701,12 @@ class AutoVlessVpnService :
                         if (healthFailures >= 3) {
                             healthFailures = 0
                             if (automaticFailoverAllowedForSession &&
-                                ConnectionStore.autoSelectionEnabled(this)
+                                ConnectionStore.autoSelectionEnabled(this@AutoVlessVpnService)
                             ) {
                                 switchToNextSubscriptionNode()
                             } else {
                                 DiagnosticLogStore.append(
-                                    this,
+                                    this@AutoVlessVpnService,
                                     "Ручной режим: соединение нестабильно, но выбранный сервер оставлен без автоматической замены"
                                 )
                                 updateForegroundNotification("NOVA VPN · выбранный сервер · проблема с сетью")
