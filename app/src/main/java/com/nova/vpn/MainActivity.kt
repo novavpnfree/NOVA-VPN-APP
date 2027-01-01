@@ -146,6 +146,12 @@ class MainActivity : Activity() {
             )
             isClickable = false
         }, FrameLayout.LayoutParams(-1, -1))
+        screen.addView(WinterSnowView(this).apply {
+            alpha = 0.42f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -176,7 +182,7 @@ class MainActivity : Activity() {
         brandText.addView(label("NOVA VPN", 21f, textColor, true).apply {
             letterSpacing = 0.035f
         })
-        brandText.addView(label("WINTER NETWORK · SECURE CONNECTION", 8f, accentColor, true).apply {
+        brandText.addView(label("NEW YEAR 2027 · WINTER EDITION", 8f, accentColor, true).apply {
             letterSpacing = 0.045f
             setPadding(0, dp(1), 0, 0)
         })
@@ -187,6 +193,41 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(34), dp(34))
         )
         page.addView(header)
+        val winterGarland = FrameLayout(this)
+        winterGarland.addView(View(this).apply {
+            setBackgroundColor(0x667B6A9E)
+        }, FrameLayout.LayoutParams(-1, dp(1), Gravity.CENTER_VERTICAL))
+        val garlandLights = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(7), 0, dp(7), 0)
+            background = GradientDrawable().apply {
+                setColor(0xCC0A0B13.toInt())
+                cornerRadius = dp(8).toFloat()
+            }
+        }
+        val lightColors = intArrayOf(
+            0xFFE56D82.toInt(), 0xFF78D8A5.toInt(), 0xFFFFD27A.toInt(),
+            0xFF7BCBF0.toInt(), 0xFFE56D82.toInt(), 0xFF78D8A5.toInt(),
+            0xFFFFD27A.toInt(), 0xFF7BCBF0.toInt()
+        )
+        lightColors.forEachIndexed { index, color ->
+            val light = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    setStroke(dp(1), 0x66FFFFFF)
+                }
+                elevation = dp(2).toFloat()
+            }
+            garlandLights.addView(light, LinearLayout.LayoutParams(dp(6), dp(6)).apply {
+                if (index != lightColors.lastIndex) marginEnd = dp(12)
+            })
+        }
+        winterGarland.addView(garlandLights, FrameLayout.LayoutParams(-2, dp(14), Gravity.CENTER))
+        page.addView(winterGarland, LinearLayout.LayoutParams(-1, dp(16)).apply {
+            bottomMargin = dp(3)
+        })
 
         modeControlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -261,7 +302,7 @@ class MainActivity : Activity() {
                 topMargin = dp(7)
             }
         )
-        nextServerButton = button("СЛЕДУЮЩИЙ СЕРВЕР").apply {
+        nextServerButton = button("ДРУГОЙ СЕРВЕР").apply {
             textSize = 9f
             minHeight = dp(34)
             minimumHeight = dp(34)
@@ -320,10 +361,9 @@ class MainActivity : Activity() {
         page.addView(serverCard, marginParams(bottom = 7))
 
         connectButton = createConnectControl()
-        page.addView(connectButton, LinearLayout.LayoutParams(-1, dp(68)).apply {
-            leftMargin = dp(5)
-            rightMargin = dp(5)
-            bottomMargin = dp(6)
+        page.addView(connectButton, LinearLayout.LayoutParams(dp(102), dp(102)).apply {
+            gravity = Gravity.CENTER
+            bottomMargin = dp(7)
         })
         connectButton.setOnClickListener {
             animateConnectTap()
@@ -726,6 +766,11 @@ class MainActivity : Activity() {
                     )
                     AutoVlessVpnService.start(this, config, candidate.id)
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
+                        if (cancelRequested) {
+                            AutoVlessVpnService.stop(this)
+                            publish("Подключение остановлено. Выбери другой сервер.")
+                            break
+                        }
                         if (skipCurrentCandidateRequested && !manual) {
                             AutoVlessVpnService.stop(this)
                             waitForVpnStopped(12_000L)
@@ -755,6 +800,11 @@ class MainActivity : Activity() {
                         throughProxy = true,
                         timeoutMs = 7_000L
                     )
+                    if (cancelRequested) {
+                        AutoVlessVpnService.stop(this)
+                        publish("Подключение остановлено. Выбери другой сервер.")
+                        break
+                    }
                     if (skipCurrentCandidateRequested && !manual) {
                         AutoVlessVpnService.stop(this)
                         waitForVpnStopped(12_000L)
@@ -1291,17 +1341,28 @@ class MainActivity : Activity() {
             updateMainModeButtons()
             animateModeControls(!connected)
         }
-        val showNext = busy && selectingAutomatically && !cancelRequested &&
-            VpnStatus.state.value != VpnConnectionState.CONNECTED
+        val state = VpnStatus.state.value
+        val showNext = busy && !cancelRequested && (
+            selectingAutomatically ||
+                state == VpnConnectionState.CONNECTING ||
+                state == VpnConnectionState.VERIFYING
+            )
         animateNextServerButton(showNext)
     }
 
     private fun requestNextAutomaticServer() {
-        if (!busy || !selectingAutomatically || cancelRequested) return
-        skipCurrentCandidateRequested = true
+        if (!busy || cancelRequested) return
         nextServerButton.isEnabled = false
-        setDetails("Пропускаю текущий сервер и проверяю следующий…")
-        AutoVlessVpnService.stop(this)
+        if (selectingAutomatically) {
+            skipCurrentCandidateRequested = true
+            setDetails("Пропускаю текущий узел и проверяю следующий…")
+            AutoVlessVpnService.stop(this)
+        } else {
+            cancelRequested = true
+            setDetails("Останавливаю текущий сервер. Выбери другой в списке…")
+            AutoVlessVpnService.stop(this)
+            openServers()
+        }
         updateHomeInteractionControls()
     }
 
@@ -1606,65 +1667,54 @@ class MainActivity : Activity() {
     }
 
     private fun createConnectControl(): FrameLayout {
+        val circle = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(palette.accent, palette.cardMiddle, palette.cardEnd)
+        ).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(2), 0x99FFFFFF.toInt())
+        }
+        val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            elevation = dp(8).toFloat()
-            background = NovaGlass.button(this@MainActivity, palette, 22f)
-            foreground = NovaGlass.rippleMask(this@MainActivity, palette, 22f)
+            elevation = dp(7).toFloat()
+            background = circle
+            foreground = android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(palette.ripple), null, mask
+            )
         }
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(17), dp(8), dp(16), dp(8))
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(5), dp(4), dp(4))
         }
         val powerRing = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0x443B3158)
-                setStroke(dp(1), palette.accent)
+                setColor(0x553B3158)
+                setStroke(dp(1), 0xCCFFFFFF.toInt())
             }
-            elevation = dp(1).toFloat()
         }
         powerRing.addView(
-            NovaIconView(this, NovaIconKind.POWER, palette.text),
-            FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
+            NovaIconView(this, NovaIconKind.POWER, Color.WHITE),
+            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
         )
-        content.addView(powerRing, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-            marginEnd = dp(13)
+        content.addView(powerRing, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            bottomMargin = dp(4)
         })
-        val labels = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
         connectButtonLabel = TextView(this).apply {
             text = "ПОДКЛЮЧИТЬ"
-            textSize = 15f
-            letterSpacing = 0.015f
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textSize = 9f
+            letterSpacing = 0.01f
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
-            setTextColor(palette.text)
+            setTextColor(Color.WHITE)
             setTypeface(Typeface.create("sans-serif", Typeface.BOLD), Typeface.BOLD)
         }
-        labels.addView(connectButtonLabel)
-        labels.addView(TextView(this).apply {
-            text = "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ NOVA"
-            textSize = 8.5f
-            letterSpacing = 0.025f
-            includeFontPadding = false
-            setTextColor(palette.muted)
-            setPadding(0, dp(4), 0, 0)
-        })
-        content.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(TextView(this).apply {
-            text = "›"
-            textSize = 28f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
-            setTextColor(palette.text)
-        }, LinearLayout.LayoutParams(dp(25), -1))
+        content.addView(connectButtonLabel)
         outer.addView(content, FrameLayout.LayoutParams(-1, -1))
         NovaAnimations.attachPress(outer)
         return outer

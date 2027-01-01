@@ -10,8 +10,8 @@ android {
         applicationId = "com.nova.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.4.8"
+        versionCode = 31
+        versionName = "0.4.9"
     }
 
     buildFeatures {
@@ -34,5 +34,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("com.github.singbox-libbox:libbox-android:1.13.12")
+    implementation("com.github.singbox-libbox:libbox-android:1.14.12")
 }

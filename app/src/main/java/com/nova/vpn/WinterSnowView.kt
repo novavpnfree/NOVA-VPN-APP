@@ -19,7 +19,7 @@ class WinterSnowView(context: Context) : View(context) {
     )
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val flakes = (0 until 52).map { index ->
+    private val flakes = (0 until 34).map { index ->
         Flake(
             x = ((index * 37) % 101) / 100f,
             y = ((index * 61) % 101) / 100f,
@@ -44,7 +44,7 @@ class WinterSnowView(context: Context) : View(context) {
                 if (flake.x > 1.02f) flake.x = -0.02f
             }
             invalidate()
-            handler.postDelayed(this, 32L)
+            handler.postDelayed(this, 48L)
         }
     }
 
