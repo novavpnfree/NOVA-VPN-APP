@@ -236,8 +236,8 @@ class NetworkSettingsActivity : Activity() {
         killSwitchToggle = Switch(this).apply {
             val enabledNow = KillSwitchManager.isEnabled(this@NetworkSettingsActivity)
             isChecked = enabledNow
-            thumbTintList = ColorStateList.valueOf(if (enabledNow) palette.success else muted)
-            trackTintList = ColorStateList.valueOf(killSwitchTrackTint(if (enabledNow) palette.success else muted))
+            NovaGlass.decorateSwitch(this, palette)
+            NovaAnimations.attachSwitch(this, muted, palette.success)
         }
         killSwitchHeader.addView(killSwitchToggle)
         killSwitchCard.addView(killSwitchHeader)
@@ -456,7 +456,7 @@ class NetworkSettingsActivity : Activity() {
         hidden.animate()
             .alpha(0f)
             .translationY(dp(7).toFloat())
-            .setDuration(100L)
+            .setDuration(75L)
             .withEndAction {
                 hidden.visibility = View.GONE
                 target.visibility = View.VISIBLE
@@ -465,7 +465,7 @@ class NetworkSettingsActivity : Activity() {
                 target.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(230L)
+                    .setDuration(160L)
                     .setInterpolator(android.view.animation.DecelerateInterpolator())
                     .start()
             }
@@ -1086,21 +1086,17 @@ class NetworkSettingsActivity : Activity() {
         Switch(this).apply {
             text = title
             textSize = 14f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             setTextColor(white)
             isChecked = checked
-            thumbTintList = ColorStateList.valueOf(if (checked) palette.success else muted)
-            trackTintList = ColorStateList.valueOf(killSwitchTrackTint(if (checked) palette.success else muted))
+            NovaGlass.decorateSwitch(this, palette)
             NovaAnimations.attachSwitch(this, muted, palette.success)
         }
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(16), dp(16), dp(16))
-        background = GradientDrawable().apply {
-            setColor(panel)
-            cornerRadius = dp(19).toFloat()
-            setStroke(dp(1), palette.border)
-        }
+        background = NovaGlass.panel(this@NetworkSettingsActivity, palette, 19f, panel)
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
@@ -1108,7 +1104,8 @@ class NetworkSettingsActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            includeFontPadding = true
         }
 
     private fun button(value: String) =
@@ -1117,11 +1114,10 @@ class NetworkSettingsActivity : Activity() {
             textSize = 11f
             isAllCaps = false
             setTextColor(white)
-            background = GradientDrawable().apply {
-                setColor(panelLight)
-                cornerRadius = dp(13).toFloat()
-                setStroke(dp(1), palette.strongBorder)
-            }
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.015f
+            background = NovaGlass.button(this@NetworkSettingsActivity, palette, 13f)
+            foreground = NovaGlass.rippleMask(this@NetworkSettingsActivity, palette, 13f)
             minHeight = dp(46)
             stateListAnimator = null
             NovaAnimations.attachPress(this)

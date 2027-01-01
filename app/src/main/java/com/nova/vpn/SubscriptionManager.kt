@@ -41,6 +41,20 @@ data class CandidatePingResult(
     val latencyMs: Long
 )
 
+enum class CandidateProbeStatus {
+    TCP_RESPONDED,
+    TCP_NO_RESPONSE,
+    UDP_UNVERIFIED,
+    INVALID_PROFILE,
+    NOT_CHECKED
+}
+
+data class CandidateProbeResult(
+    val connection: SavedConnection,
+    val status: CandidateProbeStatus,
+    val latencyMs: Long? = null
+)
+
 object SubscriptionManager {
     private const val TAG = "NOVA-Subscriptions"
     private const val MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -442,71 +456,84 @@ object SubscriptionManager {
     ): List<SavedConnection> =
         pingCandidates(candidates, protectSocket).map { it.connection }
 
-    /**
-     * Runs short TCP reachability checks concurrently and returns responding nodes
-     * ordered by measured connect latency. UDP-only nodes are not discarded: callers
-     * keep them in their fallback list because a TCP probe cannot validate UDP.
-     */
-    fun pingCandidates(
+    /** TCP reachability only: no reply is not proof that the VPN service is dead. */
+    fun probeCandidates(
         candidates: List<SavedConnection>,
         protectSocket: ((Socket) -> Boolean)? = null,
-        maxConcurrent: Int = 12,
-        timeoutMs: Long = 4_500L,
-        connectTimeoutMs: Int = 1_500
-    ): List<CandidatePingResult> {
+        maxConcurrent: Int = 48,
+        timeoutMs: Long = 8_000L,
+        connectTimeoutMs: Int = 1_600
+    ): List<CandidateProbeResult> {
         if (candidates.isEmpty()) return emptyList()
-
-        val workerCount = maxConcurrent.coerceAtLeast(1).coerceAtMost(candidates.size)
-        val pool = Executors.newFixedThreadPool(workerCount)
-        val completion = ExecutorCompletionService<CandidatePingResult?>(pool)
-        val submitted = ArrayList<java.util.concurrent.Future<CandidatePingResult?>>(candidates.size)
+        val workers = maxConcurrent.coerceAtLeast(1).coerceAtMost(candidates.size)
+        val pool = Executors.newFixedThreadPool(workers)
+        val completion = ExecutorCompletionService<CandidateProbeResult>(pool)
+        val futures = ArrayList<java.util.concurrent.Future<CandidateProbeResult>>(candidates.size)
+        val completedById = HashMap<String, CandidateProbeResult>(candidates.size)
 
         try {
-            for (candidate in candidates) {
-                submitted += completion.submit(Callable<CandidatePingResult?> {
-                    val profile = runCatching {
-                        ConnectionProfileParser.parse(candidate.link)
-                    }.getOrNull() ?: return@Callable null
-
-                    // A TCP handshake is not a valid health test for QUIC/UDP services.
+            candidates.forEach { candidate ->
+                futures += completion.submit(Callable<CandidateProbeResult> {
+                    val profile = runCatching { ConnectionProfileParser.parse(candidate.link) }
+                        .getOrNull()
+                        ?: return@Callable CandidateProbeResult(candidate, CandidateProbeStatus.INVALID_PROFILE)
                     if (profile.protocol == ConnectionProtocol.HYSTERIA2 ||
                         profile.protocol == ConnectionProtocol.TUIC
-                    ) return@Callable null
+                    ) return@Callable CandidateProbeResult(candidate, CandidateProbeStatus.UDP_UNVERIFIED)
 
                     var socket: Socket? = null
                     try {
                         socket = Socket()
-                        if (protectSocket != null && !protectSocket(socket)) return@Callable null
-                        val startedAt = System.nanoTime()
+                        if (protectSocket != null && !protectSocket(socket)) {
+                            return@Callable CandidateProbeResult(candidate, CandidateProbeStatus.NOT_CHECKED)
+                        }
+                        val started = System.nanoTime()
                         socket.connect(InetSocketAddress(profile.host, profile.port), connectTimeoutMs.coerceAtLeast(300))
-                        CandidatePingResult(
-                            connection = candidate,
-                            latencyMs = TimeUnit.NANOSECONDS.toMillis(
-                                System.nanoTime() - startedAt
-                            )
+                        CandidateProbeResult(
+                            candidate,
+                            CandidateProbeStatus.TCP_RESPONDED,
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
                         )
                     } catch (_: Exception) {
-                        null
+                        CandidateProbeResult(candidate, CandidateProbeStatus.TCP_NO_RESPONSE)
                     } finally {
                         runCatching { socket?.close() }
                     }
                 })
             }
 
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-            val results = ArrayList<CandidatePingResult>()
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(500L))
             var completed = 0
-            while (completed < submitted.size) {
+            while (completed < futures.size) {
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0L) break
                 val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
                 completed++
-                runCatching { future.get() }.getOrNull()?.let(results::add)
+                runCatching { future.get() }.getOrNull()?.let { completedById[it.connection.id] = it }
             }
-            return results.sortedBy { it.latencyMs }
+            return candidates.map { candidate ->
+                completedById[candidate.id]
+                    ?: CandidateProbeResult(candidate, CandidateProbeStatus.NOT_CHECKED)
+            }
         } finally {
-            submitted.forEach { if (!it.isDone) it.cancel(true) }
+            futures.forEach { if (!it.isDone) it.cancel(true) }
             pool.shutdownNow()
         }
     }
+
+    /** Backward-compatible latency-only API for existing failover callers. */
+    fun pingCandidates(
+        candidates: List<SavedConnection>,
+        protectSocket: ((Socket) -> Boolean)? = null,
+        maxConcurrent: Int = 12,
+        timeoutMs: Long = 4_500L,
+        connectTimeoutMs: Int = 1_500
+    ): List<CandidatePingResult> =
+        probeCandidates(candidates, protectSocket, maxConcurrent, timeoutMs, connectTimeoutMs)
+            .asSequence()
+            .filter { it.status == CandidateProbeStatus.TCP_RESPONDED }
+            .mapNotNull { it.latencyMs?.let { latency -> CandidatePingResult(it.connection, latency) } }
+            .sortedBy { it.latencyMs }
+            .toList()
+
 }

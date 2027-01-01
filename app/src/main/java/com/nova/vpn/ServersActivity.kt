@@ -25,6 +25,7 @@ class ServersActivity : Activity() {
     private var ordered: List<SavedConnection> = emptyList()
     private var pingById: Map<String, Long> = emptyMap()
     private var noResponseIds: Set<String> = emptySet()
+    private var probeById: Map<String, CandidateProbeResult> = emptyMap()
     private var pinging = false
     private var searchQuery = ""
     private var loadRequestId = 0
@@ -95,6 +96,7 @@ class ServersActivity : Activity() {
             }
             setPadding(dp(12), dp(9), dp(12), dp(9))
         }
+        searchInput.background = NovaGlass.panel(this, palette, 14f, palette.panelLight)
         content.addView(searchInput, margin(bottom = 10))
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -152,14 +154,14 @@ class ServersActivity : Activity() {
         connectButton.setOnClickListener {
             startActivity(
                 android.content.Intent(this, MainActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
 
         column.addView(
             NovaBottomNavigation.create(this, NovaTab.SERVERS),
-            LinearLayout.LayoutParams(-1, dp(78))
+            LinearLayout.LayoutParams(-1, dp(68))
         )
         setContentView(root)
         animateButton(blacklistButton)
@@ -263,6 +265,7 @@ class ServersActivity : Activity() {
     private fun resetPing() {
         pingById = emptyMap()
         noResponseIds = emptySet()
+        probeById = emptyMap()
         pinging = false
     }
 
@@ -332,18 +335,38 @@ class ServersActivity : Activity() {
                 profile?.protocol == ConnectionProtocol.TUIC
             val unsupportedXhttp = profile is VlessProfile &&
                 profile.network?.equals("xhttp", ignoreCase = true) == true
+            val probe = probeById[server.id]
             val ping = when {
                 unsupportedXhttp -> "XHTTP · НЕ ПОДДЕРЖИВАЕТСЯ"
-                server.id in noResponseIds -> "НЕТ TCP · НЕДОСТУПЕН"
-                server.id in pingById -> "${pingById[server.id]} мс"
-                isUdp -> "UDP · ПИНГ НЕ ИЗМЕРЯЕТСЯ"
+                probe?.status == CandidateProbeStatus.TCP_RESPONDED ->
+                    "TCP ОТВЕТИЛ · ${probe.latencyMs ?: 0} мс"
+                probe?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP · НЕТ ОТВЕТА"
+                probe?.status == CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC · НЕ ПРОВЕРЕН"
+                probe?.status == CandidateProbeStatus.INVALID_PROFILE -> "ОШИБКА ПРОФИЛЯ"
+                probe?.status == CandidateProbeStatus.NOT_CHECKED -> "НЕ ПРОВЕРЕН · ЛИМИТ ВРЕМЕНИ"
+                isUdp -> "UDP / QUIC · TCP-ПИНГ НЕПРИМЕНИМ"
                 else -> "НЕ ПРОВЕРЕН"
             }
-            titleRow.addView(text(ping, 10f,
-                if (unsupportedXhttp || server.id in noResponseIds) palette.warning
-                else if (server.id in pingById) palette.success else palette.muted,
-                true))
+            val pingColor = when {
+                unsupportedXhttp || probe?.status == CandidateProbeStatus.INVALID_PROFILE -> palette.warning
+                probe?.status == CandidateProbeStatus.TCP_RESPONDED -> palette.success
+                probe?.status == CandidateProbeStatus.TCP_NO_RESPONSE -> palette.warning
+                else -> palette.muted
+            }
+            titleRow.addView(text(ping, 10f, pingColor, true))
             row.addView(titleRow)
+            val probeExplanation = when (probe?.status) {
+                CandidateProbeStatus.TCP_RESPONDED -> "TCP-порт ответил. Это ещё не подтверждает работу VPN-туннеля."
+                CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP не ответил на короткую проверку. Это не доказывает, что VPN-сервер мёртв."
+                CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC проверяется только полноценной попыткой VPN-подключения."
+                CandidateProbeStatus.INVALID_PROFILE -> "Не удалось разобрать ссылку этого сервера."
+                CandidateProbeStatus.NOT_CHECKED -> "Проверка не завершилась вовремя; состояние неизвестно."
+                null -> if (isUdp) "UDP / QUIC · результат можно узнать только подключением." else "Нажми «Пинг», чтобы проверить TCP-порт."
+            }
+            row.addView(text(probeExplanation, 9.5f, palette.muted).apply {
+                setPadding(0, dp(4), 0, dp(2))
+                maxLines = 2
+            })
             row.addView(text(
                 when {
                     unsupportedXhttp -> "VLESS · XHTTP · требуется другое ядро"
@@ -387,14 +410,16 @@ class ServersActivity : Activity() {
         pinging = true
         pingButton.isEnabled = false
         pingButton.text = "ПРОВЕРЯЮ…"
-        countText.text = "Проверяю отклик серверов…"
+        countText.text = "Параллельно проверяю TCP-порты и отмечаю UDP отдельно…"
         executor.execute {
             val result = runCatching {
-                SubscriptionManager.pingCandidates(
+                val timeout = (((candidates.size + 63) / 64).coerceAtLeast(1) * 1_600L + 2_500L)
+                    .coerceIn(6_000L, 60_000L)
+                SubscriptionManager.probeCandidates(
                     candidates,
-                    maxConcurrent = 40,
-                    timeoutMs = ((candidates.size + 39) / 40).coerceAtLeast(1) * 6_500L + 10_000L,
-                    connectTimeoutMs = 6_000
+                    maxConcurrent = 64,
+                    timeoutMs = timeout,
+                    connectTimeoutMs = 1_400
                 )
             }
             runOnUiThread {
@@ -410,21 +435,31 @@ class ServersActivity : Activity() {
                     return@runOnUiThread
                 }
 
-                val results = result.getOrThrow()
-                val rankedIds = results.mapTo(HashSet()) { it.connection.id }
-                val tcpCandidates = candidates.filter { candidate ->
-                    val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
-                    parsed != null &&
-                        parsed.protocol != ConnectionProtocol.HYSTERIA2 &&
-                        parsed.protocol != ConnectionProtocol.TUIC
-                }
-                noResponseIds = tcpCandidates.mapTo(HashSet()) { it.id } - rankedIds
-                val remaining = candidates.filterNot { it.id in rankedIds }
-                val ranked = results.map { it.connection }
-                pingById = results.associate { it.connection.id to it.latencyMs }
-                ordered = ranked + remaining
+                val report = result.getOrThrow()
+                probeById = report.associateBy { it.connection.id }
+                val responded = report
+                    .filter { it.status == CandidateProbeStatus.TCP_RESPONDED }
+                    .sortedBy { it.latencyMs ?: Long.MAX_VALUE }
+                pingById = responded.mapNotNull { item ->
+                    item.latencyMs?.let { item.connection.id to it }
+                }.toMap()
+                noResponseIds = report
+                    .filter { it.status == CandidateProbeStatus.TCP_NO_RESPONSE }
+                    .mapTo(HashSet()) { it.connection.id }
+
+                val udp = report.filter { it.status == CandidateProbeStatus.UDP_UNVERIFIED }
+                val noReply = report.filter { it.status == CandidateProbeStatus.TCP_NO_RESPONSE }
+                val notChecked = report.filter { it.status == CandidateProbeStatus.NOT_CHECKED }
+                val invalid = report.filter { it.status == CandidateProbeStatus.INVALID_PROFILE }
+                ordered = responded.map { it.connection } +
+                    udp.map { it.connection } +
+                    noReply.map { it.connection } +
+                    notChecked.map { it.connection } +
+                    invalid.map { it.connection }
+
+                countText.text =
+                    "TCP ответили: ${responded.size} · без ответа: ${noReply.size} · UDP: ${udp.size} · не проверены: ${notChecked.size}"
                 visibleCount = pageSize
-                countText.text = "Ответили: ${ranked.size} · TCP без ответа (порог 6000 мс): ${noResponseIds.size}"
                 renderList()
             }
         }
@@ -465,15 +500,13 @@ class ServersActivity : Activity() {
     }
 
     private fun card(selected: Boolean = false) = LinearLayout(this).apply {
-        background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            if (selected) intArrayOf(palette.selectedStart, palette.selectedEnd)
-            else intArrayOf(palette.cardStart, palette.cardEnd)
-        ).apply {
-            cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), if (selected) palette.accent else palette.border)
-        }
-        elevation = dp(2).toFloat()
+        background = NovaGlass.panel(
+            this@ServersActivity,
+            palette,
+            18f,
+            if (selected) palette.selectedStart else palette.panel
+        )
+        elevation = dp(3).toFloat()
     }
 
     private fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
@@ -481,23 +514,22 @@ class ServersActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            includeFontPadding = true
         }
 
     private fun button(value: String) = Button(this).apply {
         text = value
         textSize = 11.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        letterSpacing = 0.015f
         isAllCaps = false
         setTextColor(0xFFFFFFFF.toInt())
-        background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(palette.buttonStart, palette.buttonEnd)
-        ).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), palette.buttonStroke)
-        }
+        background = NovaGlass.button(this@ServersActivity, palette, 14f)
+        foreground = NovaGlass.rippleMask(this@ServersActivity, palette, 14f)
         minHeight = dp(44)
         stateListAnimator = null
+        NovaAnimations.attachPress(this)
     }
 
     private fun margin(bottom: Int = 0, top: Int = 0) =

@@ -19,15 +19,15 @@ data class ServerGeoLocation(val country: String, val countryCode: String, val l
 private data class NovaGeoPoint(val longitude: Double, val latitude: Double)
 
 class NovaRouteMapView(context: Context) : View(context) {
-    private val sea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x220B0A12.toInt() }
+    private val sea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3510182A.toInt() }
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x195E5A73
+        color = 0x348C91B5
         style = Paint.Style.STROKE
         strokeWidth = dp(0.65f)
     }
-    private val land = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x454D4268 }
+    private val land = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x76565B7D }
     private val coast = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x6A7B70A2.toInt()
+        color = 0xB99B91C7.toInt()
         style = Paint.Style.STROKE
         strokeWidth = dp(0.7f)
         strokeJoin = Paint.Join.ROUND
@@ -69,8 +69,8 @@ class NovaRouteMapView(context: Context) : View(context) {
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
     }
     private val caption = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xD1D4CDE0.toInt()
-        textSize = dp(8.5f)
+        color = 0xF0E7E4FF.toInt()
+        textSize = dp(9f)
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
     }
 

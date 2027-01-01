@@ -24,18 +24,8 @@ class NovaModeSwitchView(context: Context, initialMode: SubscriptionMode, privat
         setPadding(dp(4), dp(4), dp(4), dp(4))
         clipChildren = false
         clipToPadding = false
-        background = GradientDrawable().apply {
-            setColor(palette.panel)
-            cornerRadius = dp(19).toFloat()
-            setStroke(dp(1), palette.border)
-        }
-        indicator.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(palette.selectedStart, palette.selectedEnd)
-        ).apply {
-            cornerRadius = dp(15).toFloat()
-            setStroke(dp(1), palette.accent)
-        }
+        background = NovaGlass.panel(context, palette, 19f, palette.panelLight)
+        indicator.background = NovaGlass.button(context, palette, 15f)
         indicator.elevation = dp(2).toFloat()
         addView(indicator, LayoutParams(0, LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.START))
         val segments = LinearLayout(context).apply {
@@ -55,16 +45,16 @@ class NovaModeSwitchView(context: Context, initialMode: SubscriptionMode, privat
     private fun createSegment(title: TextView, subtitle: TextView, top: String, bottom: String): LinearLayout {
         title.apply {
             text = top
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            textSize = 16f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
-            includeFontPadding = false
+            includeFontPadding = true
         }
         subtitle.apply {
             text = bottom
             textSize = 10.5f
             gravity = Gravity.CENTER
-            includeFontPadding = false
+            includeFontPadding = true
             setPadding(0, dp(2), 0, 0)
         }
         return LinearLayout(context).apply {

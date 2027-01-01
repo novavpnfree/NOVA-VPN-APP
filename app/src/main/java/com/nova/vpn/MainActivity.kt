@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     private lateinit var detailText: TextView
     private lateinit var nodesText: TextView
     private lateinit var serverText: TextView
+    private lateinit var serverMetaText: TextView
     private lateinit var connectButton: FrameLayout
     private lateinit var connectButtonLabel: TextView
     private lateinit var routeMapView: NovaRouteMapView
@@ -114,7 +115,7 @@ class MainActivity : Activity() {
 
         val screen = FrameLayout(this).apply { background = backgroundGradient }
         routeMapView = NovaRouteMapView(this).apply {
-            alpha = 0.56f
+            alpha = 0.84f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         screen.addView(routeMapView, FrameLayout.LayoutParams(-1, -1))
@@ -169,7 +170,7 @@ class MainActivity : Activity() {
         modeSwitch = NovaModeSwitchView(this, SubscriptionManager.loadMode(this)) { selected ->
             selectMode(selected)
         }
-        page.addView(modeSwitch, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+        page.addView(modeSwitch, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(8) })
 
         val statusCard = card(panelColor).apply { setPadding(dp(13), dp(9), dp(13), dp(9)) }
         statusCard.addView(label("СОСТОЯНИЕ VPN", 9f, mutedColor, true).apply { letterSpacing = 0.12f })
@@ -210,13 +211,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(palette.cardStart, palette.cardEnd)
-            ).apply {
-                cornerRadius = dp(19).toFloat()
-                setStroke(dp(1), palette.border)
-            }
+            background = NovaGlass.panel(this@MainActivity, palette, 19f, palette.panelLight)
             isClickable = true
             isFocusable = true
             foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
@@ -237,7 +232,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, 0)
         }
         serverInfo.addView(serverText)
-        serverInfo.addView(label("НАЖМИ, ЧТОБЫ ИЗМЕНИТЬ", 8.5f, accentColor, true).apply { setPadding(0, dp(3), 0, 0) })
+        serverMetaText = label("НАЖМИ, ЧТОБЫ ИЗМЕНИТЬ", 9f, accentColor, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            letterSpacing = 0.015f
+            setPadding(0, dp(4), 0, 0)
+        }
+        serverInfo.addView(serverMetaText)
         serverCard.addView(serverInfo, LinearLayout.LayoutParams(0, -2, 1f))
         serverCard.setOnClickListener { openServers() }
         NovaAnimations.attachPress(serverCard)
@@ -277,7 +278,7 @@ class MainActivity : Activity() {
 
         shell.addView(
             NovaBottomNavigation.create(this, NovaTab.HOME),
-            LinearLayout.LayoutParams(-1, dp(74))
+            LinearLayout.LayoutParams(-1, dp(68))
         )
         setContentView(screen)
         NovaAnimations.attachPress(refreshButton)
@@ -294,7 +295,7 @@ class MainActivity : Activity() {
         if (serverScreenOpening) return
         serverScreenOpening = true
         try {
-            startActivity(Intent(this, ServersActivity::class.java))
+            startActivity(Intent(this, ServersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         } catch (error: RuntimeException) {
             serverScreenOpening = false
@@ -444,15 +445,22 @@ class MainActivity : Activity() {
 
                 val candidatePool = if (manual) listOf(selected!!) else spreadCandidates(candidates)
                 val probePool = if (manual) candidatePool else candidatePool.take(MAX_RANK_CANDIDATES)
-                val probeTimeout = if (manual) 6_500L else {
-                    ((probePool.size + 39) / 40).coerceAtLeast(1) * 6_500L + 6_000L
+                val probeTimeout = if (manual) 2_500L else {
+                    (((probePool.size + 47) / 48).coerceAtLeast(1) * 1_850L + 1_800L).coerceAtMost(26_000L)
                 }
-                val pingResults = SubscriptionManager.pingCandidates(
+                val probeReport = SubscriptionManager.probeCandidates(
                     probePool,
-                    maxConcurrent = if (manual) 1 else 40,
+                    maxConcurrent = if (manual) 1 else 48,
                     timeoutMs = probeTimeout,
-                    connectTimeoutMs = 6_000
+                    connectTimeoutMs = 1_600
                 )
+                val probeById = probeReport.associateBy { it.connection.id }
+                val pingResults = probeReport
+                    .filter { it.status == CandidateProbeStatus.TCP_RESPONDED }
+                    .mapNotNull { result ->
+                        result.latencyMs?.let { CandidatePingResult(result.connection, it) }
+                    }
+                    .sortedBy { it.latencyMs }
                 val latencyById = pingResults.associate { it.connection.id to it.latencyMs }
 
                 val ordered: List<SavedConnection> = if (manual) {
@@ -468,39 +476,28 @@ class MainActivity : Activity() {
                     }
                     val isUdp = parsed.protocol == ConnectionProtocol.HYSTERIA2 ||
                         parsed.protocol == ConnectionProtocol.TUIC
-                    if (!isUdp && selected!!.id !in latencyById) {
-                        publish("Выбранный сервер не прошёл TCP-проверку (порог 6000 мс). Другой сервер автоматически не включаю.")
-                        return@execute
+                    if (!isUdp && probeById[selected!!.id]?.status == CandidateProbeStatus.TCP_NO_RESPONSE) {
+                        publish("Короткая TCP-проверка не получила ответ. Проверяю полноценное VPN-подключение; другой сервер автоматически не включаю.")
                     }
                     listOf(selected!!)
                 } else {
                     val ranked = pingResults.map { it.connection }
                     val rankedIds = ranked.mapTo(HashSet()) { it.id }
-                    val tcpCandidates = probePool.filter { candidate ->
-                        val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
-                        parsed != null &&
-                            parsed.protocol != ConnectionProtocol.HYSTERIA2 &&
-                            parsed.protocol != ConnectionProtocol.TUIC
-                    }
-                    val timedOutIds = tcpCandidates.mapTo(HashSet()) { it.id } - rankedIds
-                    val udpIds = probePool.filter { candidate ->
-                        val parsed = runCatching { ConnectionProfileParser.parse(candidate.link) }.getOrNull()
-                        parsed?.protocol == ConnectionProtocol.HYSTERIA2 ||
-                            parsed?.protocol == ConnectionProtocol.TUIC
-                    }.mapTo(HashSet()) { it.id }
-                    val probedIds = probePool.mapTo(HashSet()) { it.id }
-                    val untestedIds = candidatePool.mapTo(HashSet()) { it.id } - probedIds
                     val rememberedId = ConnectionStore.lastSuccessfulId(this)
-                    val remembered = candidatePool.firstOrNull {
-                        it.id == rememberedId && it.id !in timedOutIds
+                    val remembered = candidatePool.firstOrNull { it.id == rememberedId }
+                    val fallbackRank = probeById.mapValues { (_, result) ->
+                        when (result.status) {
+                            CandidateProbeStatus.UDP_UNVERIFIED -> 0
+                            CandidateProbeStatus.NOT_CHECKED -> 1
+                            CandidateProbeStatus.TCP_NO_RESPONSE -> 2
+                            CandidateProbeStatus.INVALID_PROFILE -> 3
+                            CandidateProbeStatus.TCP_RESPONDED -> -1
+                        }
                     }
-                    val fallback = candidatePool.filter {
-                        it.id !in rankedIds &&
-                            it.id !in timedOutIds &&
-                            (it.id in udpIds || it.id in untestedIds)
-                    }
-                    ranked + listOfNotNull(remembered) +
-                        fallback.filterNot { it.id == remembered?.id }
+                    val fallback = candidatePool
+                        .filterNot { it.id in rankedIds || it.id == remembered?.id }
+                        .sortedBy { fallbackRank[it.id] ?: 1 }
+                    ranked + listOfNotNull(remembered) + fallback
                 }
 
                 if (ordered.isEmpty()) {
@@ -508,9 +505,12 @@ class MainActivity : Activity() {
                     return@execute
                 }
                 if (!manual) {
+                    val noTcpReply = probeReport.count { it.status == CandidateProbeStatus.TCP_NO_RESPONSE }
+                    val udpUnverified = probeReport.count { it.status == CandidateProbeStatus.UDP_UNVERIFIED }
+                    val notChecked = probeReport.count { it.status == CandidateProbeStatus.NOT_CHECKED }
                     publish(
-                        "Автопроверка: ответили ${pingResults.size} узлов. " +
-                            "TCP без ответа при пороге 6000 мс исключены; UDP и ещё не проверенные узлы сохранены."
+                        "TCP ответили: ${pingResults.size} · без ответа: $noTcpReply · UDP: $udpUnverified · не проверены: $notChecked. " +
+                            "Неответившие тоже остаются в очереди полной проверки VPN."
                     )
                 }
 
@@ -597,8 +597,12 @@ class MainActivity : Activity() {
                         AutoVlessVpnService.confirmConnected(this)
                         ConnectionStore.rememberSuccessful(this, candidate.id)
                         connected = true
-                        val pingLabel = latencyById[candidate.id]?.let { "пинг $it мс" }
-                            ?: "UDP / TCP-пинг не измеряется"
+                        val pingLabel = when (probeById[candidate.id]?.status) {
+                            CandidateProbeStatus.TCP_RESPONDED -> "TCP-пинг ${latencyById[candidate.id] ?: 0} мс"
+                            CandidateProbeStatus.TCP_NO_RESPONSE -> "TCP-пинг: ответа нет"
+                            CandidateProbeStatus.UDP_UNVERIFIED -> "UDP / QUIC · TCP-пинг неприменим"
+                            else -> "Пинг не измерен"
+                        }
                         publish(
                             "Подключено · $pingLabel · интернет и Telegram проверены " +
                                 "(${probe.elapsedMs} мс)"
@@ -638,7 +642,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> = candidates
+    private fun spreadCandidates(candidates: List<SavedConnection>): List<SavedConnection> {
+        if (candidates.size < 2) return candidates
+        val groups = candidates.groupBy { it.source }.values.map { it.iterator() }
+        val mixed = ArrayList<SavedConnection>(candidates.size)
+        var remaining = true
+        while (remaining) {
+            remaining = false
+            groups.forEach { iterator ->
+                if (iterator.hasNext()) {
+                    mixed += iterator.next()
+                    remaining = true
+                }
+            }
+        }
+        return mixed
+    }
 
     private fun waitForVpnState(timeoutMs: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
@@ -986,8 +1005,51 @@ class MainActivity : Activity() {
             VpnStatus.state.value == VpnConnectionState.ERROR -> "ПОВТОРИТЬ"
             else -> "ПОДКЛЮЧИТЬ"
         })
+        updateServerMeta()
         updateConnectionAnimation()
         updateRouteMap()
+    }
+
+    private fun updateServerMeta() {
+        if (!::serverMetaText.isInitialized) return
+        val state = VpnStatus.state.value
+        val activeId = VpnStatus.activeConnectionId.value
+        val selectedId = ConnectionStore.selectedId(this)
+        val id = if (state == VpnConnectionState.CONNECTED) activeId ?: selectedId else selectedId
+        val node = id?.let { connectionSnapshotById[it] }
+        serverMetaText.text = when (state) {
+            VpnConnectionState.CONNECTED -> connectionDescription(node)
+            VpnConnectionState.CONNECTING, VpnConnectionState.VERIFYING -> "ПРОВЕРКА VPN-ТУННЕЛЯ…"
+            VpnConnectionState.KILL_SWITCH_ACTIVE -> "ЗАЩИТНЫЙ ТУННЕЛЬ БЛОКИРУЕТ ТРАФИК"
+            else -> if (node == null) "АВТОВЫБОР СЕРВЕРА" else "НАЖМИ, ЧТОБЫ ИЗМЕНИТЬ"
+        }
+    }
+
+    private fun connectionDescription(node: SavedConnection?): String {
+        if (node == null) return "АКТИВНЫЙ СЕРВЕР · ТИП НЕ ОПРЕДЕЛЁН"
+        val profile = runCatching { ConnectionProfileParser.parse(node.link) }.getOrNull()
+            ?: return "ТИП ПРОФИЛЯ НЕ ОПРЕДЕЛЁН"
+        val parts = when (profile) {
+            is VlessProfile -> listOf(
+                profile.protocol.displayName,
+                (profile.network ?: "tcp").uppercase(Locale.ROOT),
+                profile.security?.takeIf { it.isNotBlank() && !it.equals("none", true) }?.uppercase(Locale.ROOT)
+            )
+            is VmessProfile -> listOf(
+                profile.protocol.displayName,
+                (profile.network ?: "tcp").uppercase(Locale.ROOT),
+                profile.tls?.takeIf { it.isNotBlank() && !it.equals("none", true) }?.uppercase(Locale.ROOT)
+            )
+            is TrojanProfile -> listOf(
+                profile.protocol.displayName,
+                (profile.network ?: "tcp").uppercase(Locale.ROOT),
+                (profile.security ?: "tls").uppercase(Locale.ROOT)
+            )
+            is Hysteria2Profile -> listOf(profile.protocol.displayName, "UDP / QUIC")
+            is TuicProfile -> listOf(profile.protocol.displayName, "UDP / QUIC")
+            is ShadowsocksProfile -> listOf(profile.protocol.displayName, profile.method.uppercase(Locale.ROOT))
+        }
+        return parts.filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
     }
 
     private fun updateRouteMap() {
@@ -1227,7 +1289,8 @@ class MainActivity : Activity() {
             this.text = text
             textSize = size
             setTextColor(color)
-            if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            includeFontPadding = true
             includeFontPadding = false
             gravity = Gravity.START
         }
@@ -1249,22 +1312,9 @@ class MainActivity : Activity() {
         val outer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            elevation = dp(5).toFloat()
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(palette.buttonStart, palette.buttonEnd)
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), palette.buttonStroke)
-            }
-            foreground = RippleDrawable(
-                ColorStateList.valueOf(palette.ripple),
-                null,
-                GradientDrawable().apply {
-                    cornerRadius = dp(22).toFloat()
-                    setColor(0xFFFFFFFF.toInt())
-                }
-            )
+            elevation = dp(8).toFloat()
+            background = NovaGlass.button(this@MainActivity, palette, 22f)
+            foreground = NovaGlass.rippleMask(this@MainActivity, palette, 22f)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1299,13 +1349,13 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
             setTextColor(palette.text)
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTypeface(Typeface.create("sans-serif", Typeface.BOLD), Typeface.BOLD)
         }
         labels.addView(connectButtonLabel)
         labels.addView(TextView(this).apply {
             text = "ЗАЩИЩЁННОЕ СОЕДИНЕНИЕ NOVA"
             textSize = 8.5f
-            letterSpacing = 0.07f
+            letterSpacing = 0.025f
             includeFontPadding = false
             setTextColor(palette.muted)
             setPadding(0, dp(4), 0, 0)
@@ -1327,19 +1377,14 @@ class MainActivity : Activity() {
         Button(this).apply {
             this.text = text
             textSize = 12f
-            letterSpacing = 0.04f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.015f
             setTextColor(0xFFFFFFFF.toInt())
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(palette.buttonStart, palette.buttonEnd)
-            ).apply {
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), palette.buttonStroke)
-            }
+            background = NovaGlass.button(this@MainActivity, palette, 15f)
             isAllCaps = false
-            minHeight = dp(52)
+            minHeight = dp(48)
             stateListAnimator = null
-            foreground = RippleDrawable(ColorStateList.valueOf(palette.ripple), null, null)
+            foreground = NovaGlass.rippleMask(this@MainActivity, palette, 15f)
             NovaAnimations.attachPress(this)
         }
 
@@ -1377,6 +1422,7 @@ class MainActivity : Activity() {
             return
         }
         modeSwitch.setSelectedMode(SubscriptionManager.loadMode(this), animated = true)
+        updateStatus()
         updateNodeCount(force = connectionSnapshotMode == SubscriptionManager.loadMode(this))
         if (userLocationGeo == null) requestUserLocationGeo(force = false)
         startAmbientAnimations()
