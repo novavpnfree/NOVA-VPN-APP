@@ -134,6 +134,7 @@ object ServerCountryCatalog {
         return countries.firstOrNull { country ->
             val codeToken = " ${country.code.lowercase()} "
             value.contains(codeToken) ||
+                value.contains(country.flag) ||
                 value.contains(country.title.lowercase()) ||
                 aliases[country.code].orEmpty().any { value.contains(it) }
         }
