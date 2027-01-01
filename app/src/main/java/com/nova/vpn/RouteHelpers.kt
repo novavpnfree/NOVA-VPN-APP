@@ -18,7 +18,8 @@ object RoutingSettingsStore {
             bypassRussianAppsEnabled = prefs.getBoolean("bypass_russian_apps_enabled", false),
             russianPackages = prefs.getStringSet("russian_packages", emptySet())?.toSet() ?: emptySet(),
             bypassBankingAppsEnabled = prefs.getBoolean("bypass_banking_apps_enabled", false),
-            bankingPackages = prefs.getStringSet("banking_packages", emptySet())?.toSet() ?: emptySet()
+            bankingPackages = prefs.getStringSet("banking_packages", emptySet())?.toSet() ?: emptySet(),
+            excludedCountries = ExcludedCountryRoutingStore.load(context)
         )
     }
 
@@ -35,6 +36,7 @@ object RoutingSettingsStore {
             .putBoolean("bypass_banking_apps_enabled", settings.bypassBankingAppsEnabled)
             .putStringSet("banking_packages", settings.bankingPackages.toSet())
             .apply()
+        ExcludedCountryRoutingStore.save(context, settings.excludedCountries)
     }
 
     private fun parseMode(value: String?): RoutingMode =

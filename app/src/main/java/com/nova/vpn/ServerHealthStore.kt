@@ -10,7 +10,9 @@ enum class ServerHealthState {
     TELEGRAM_FAILED,
     INTERNET_AND_TELEGRAM_FAILED,
     CONFIG_INVALID,
-    UNSUPPORTED
+    UNSUPPORTED,
+    COUNTRY_EXCLUDED,
+    COUNTRY_UNVERIFIED
 }
 
 data class ServerHealthSnapshot(

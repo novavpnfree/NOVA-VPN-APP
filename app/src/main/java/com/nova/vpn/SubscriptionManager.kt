@@ -84,6 +84,11 @@ object SubscriptionManager {
             SubscriptionMode.BLACKLIST
         ),
         SubscriptionSource(
+            "ЧС · CryNet Systems VLESS ALL",
+            "https://raw.githubusercontent.com/iseeyoou26-wq/CryNet-SysTems-VPN-vless/main/subscriptions/vless_all.txt",
+            SubscriptionMode.BLACKLIST
+        ),
+        SubscriptionSource(
             "ЧС · NOVA · Real",
             "https://raw.githubusercontent.com/novavpnfree/Nova-vpn/main/Real%20nova%20vpn",
             SubscriptionMode.BLACKLIST

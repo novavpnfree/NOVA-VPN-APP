@@ -202,6 +202,7 @@ class ServersActivity : Activity() {
         updateModeButtons()
         updateAutoButton()
         updateFilterButtons()
+        setContentView(root)
     }
 
     private fun toggleAutoSelection() {
@@ -402,6 +403,8 @@ class ServersActivity : Activity() {
                 health?.state == ServerHealthState.INTERNET_FAILED ||
                     health?.state == ServerHealthState.INTERNET_AND_TELEGRAM_FAILED -> "ТРАФИК НЕ ПРОШЁЛ"
                 health?.state == ServerHealthState.CONFIG_INVALID -> "ОШИБКА ПРОФИЛЯ"
+                health?.state == ServerHealthState.COUNTRY_EXCLUDED -> "СТРАНА ИСКЛЮЧЕНА"
+                health?.state == ServerHealthState.COUNTRY_UNVERIFIED -> "СТРАНА НЕ ПОДТВЕРЖДЕНА"
                 else -> "НЕ ПРОВЕРЕН"
             }
             val healthColor = when {

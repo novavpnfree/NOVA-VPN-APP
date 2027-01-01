@@ -170,7 +170,7 @@ class NetworkSettingsActivity : Activity() {
         generalContent.addView(excludedCountriesCard, margin(bottom = 13))
         excludedCountriesCard.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 10f, ice, true))
         excludedCountriesCard.addView(text(
-            "Трафик к IP-адресам выбранных стран пойдёт напрямую, минуя VPN.",
+            "Узлы с VPN-выходом в этих странах будут отклонены. Трафик к IP-адресам выбранных стран также пойдёт напрямую.",
             11f, muted
         ).apply { setPadding(0, dp(7), 0, dp(9)) })
         excludedCountriesButton = button("")
@@ -389,28 +389,6 @@ class NetworkSettingsActivity : Activity() {
         }
         siteCard.addView(domainsInput, margin(top = 10))
 
-        val feedsCard = card()
-        generalContent.addView(feedsCard, margin(bottom = 13))
-        feedsCard.addView(text("МОИ ПОДПИСКИ", 10f, ice, true))
-        subscriptionsSummary = text("", 12f, white).apply {
-            setPadding(0, dp(7), 0, dp(9))
-        }
-        feedsCard.addView(subscriptionsSummary)
-        feedsCard.addView(text(
-            "Добавь HTTPS-ссылку на свою VLESS / VMess / Trojan / SS / Hysteria2 / TUIC-подписку. " +
-                "Она будет обновляться вместе с выбранным режимом ЧС или БС.",
-            10f, muted
-        ).apply { setPadding(0, 0, 0, dp(9)) })
-        val feedActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val addFeedButton = button("ДОБАВИТЬ")
-        val manageFeedsButton = button("УПРАВЛЯТЬ")
-        feedActions.addView(addFeedButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
-        feedActions.addView(manageFeedsButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
-        feedsCard.addView(feedActions)
-        addFeedButton.setOnClickListener { addUserSubscription() }
-        manageFeedsButton.setOnClickListener { manageUserSubscriptions() }
-        updateSubscriptionSummary()
-
         val backgroundCard = card()
         generalContent.addView(backgroundCard, margin(bottom = 13))
         backgroundCard.addView(text("РАБОТА В ФОНОВОМ РЕЖИМЕ", 10f, ice, true))
@@ -451,7 +429,6 @@ class NetworkSettingsActivity : Activity() {
             persistSettings()
         }
         updateBackgroundStatus()
-        updateSubscriptionSummary()
         updateBypassSummaries()
         loadAppPresetsAsync()
     }
@@ -837,7 +814,12 @@ class NetworkSettingsActivity : Activity() {
         excludedCountriesButton.text = if (excludedCountries.isEmpty()) {
             "ВЫБРАТЬ СТРАНЫ"
         } else {
-            "ВЫБРАНО: ${excludedCountries.size} · ИЗМЕНИТЬ"
+            ExcludedCountryCatalog.countries
+                .filter { it.code in excludedCountries }
+                .take(4)
+                .joinToString(" ") { it.flag } +
+                (if (excludedCountries.size > 4) " +${excludedCountries.size - 4}" else "") +
+                " · ИЗМЕНИТЬ"
         }
     }
 
@@ -867,7 +849,7 @@ class NetworkSettingsActivity : Activity() {
         })
         root.addView(text("ИСКЛЮЧЁННЫЕ СТРАНЫ", 18f, white, true))
         root.addView(text(
-            "Отмеченные страны будут направляться напрямую, вне VPN. Для новых правил переподключи VPN.",
+            "NOVA не выберет VPN-выход из отмеченной страны. Также трафик к её IP-адресам пойдёт напрямую. Страна выхода проверяется после запуска туннеля.",
             11f, muted
         ).apply { setPadding(0, dp(5), 0, dp(12)) })
 
@@ -878,7 +860,7 @@ class NetworkSettingsActivity : Activity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ExcludedCountryCatalog.countries.forEach { country ->
             val check = CheckBox(this).apply {
-                text = country.title
+                text = "${country.flag}  ${country.title}"
                 textSize = 14f
                 setTextColor(white)
                 isChecked = country.code in selected

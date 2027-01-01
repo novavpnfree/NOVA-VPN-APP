@@ -81,7 +81,7 @@ object NovaBottomNavigation {
                             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         )
                         activity.startActivity(intent)
-                        activity.overridePendingTransition(0, 0)
+                        activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
                     } catch (error: ActivityNotFoundException) {
                         Toast.makeText(
                             activity,
