@@ -682,7 +682,13 @@ class MainActivity : Activity() {
                 }
 
                 if (ordered.isEmpty()) {
-                    publish("Нет доступных серверов")
+                    val requestedCountry = requestedCountryCode?.let { code ->
+                        ServerCountryCatalog.countries.firstOrNull { it.code == code }
+                    }
+                    publish(
+                        if (requestedCountry != null) "В списке нет серверов для страны ${requestedCountry.title}. Обнови подписки или выбери другую страну."
+                        else "Нет доступных серверов"
+                    )
                     return@execute
                 }
                 var connected = false
