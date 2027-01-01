@@ -73,6 +73,13 @@ class MainActivity : Activity() {
     private lateinit var connectButtonLabel: TextView
     private lateinit var routeMapView: NovaRouteMapView
     private lateinit var locationHintText: TextView
+    private lateinit var modeControlsRow: LinearLayout
+    private lateinit var blacklistModeButton: Button
+    private lateinit var whitelistModeButton: Button
+    private lateinit var nextServerButton: Button
+    private var modeControlsAnimator: ValueAnimator? = null
+    private var modeControlsTargetVisible: Boolean? = true
+    private var nextServerButtonVisible = false
     private var firstRunBootstrapRequired = false
     private var bootstrapConfigReady = false
     private var bootstrapConfigsLoaded = false
@@ -90,6 +97,7 @@ class MainActivity : Activity() {
     @Volatile private var busy = false
     @Volatile private var selectingAutomatically = false
     @Volatile private var cancelRequested = false
+    @Volatile private var skipCurrentCandidateRequested = false
 
     companion object {
         const val EXTRA_RUN_SELECTED_CHECK = "com.nova.vpn.extra.RUN_SELECTED_CHECK"
@@ -180,6 +188,34 @@ class MainActivity : Activity() {
         )
         page.addView(header)
 
+        modeControlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+        }
+        blacklistModeButton = button("ЧС · ЧЁРНЫЙ СПИСОК").apply {
+            textSize = 10f
+            minHeight = dp(39)
+            minimumHeight = dp(39)
+        }
+        whitelistModeButton = button("БС · БЕЛЫЙ СПИСОК").apply {
+            textSize = 10f
+            minHeight = dp(39)
+            minimumHeight = dp(39)
+        }
+        modeControlsRow.addView(blacklistModeButton, LinearLayout.LayoutParams(0, dp(39), 1f).apply {
+            marginEnd = dp(5)
+        })
+        modeControlsRow.addView(whitelistModeButton, LinearLayout.LayoutParams(0, dp(39), 1f).apply {
+            marginStart = dp(5)
+        })
+        page.addView(modeControlsRow, LinearLayout.LayoutParams(-1, dp(43)).apply {
+            bottomMargin = dp(5)
+        })
+        blacklistModeButton.setOnClickListener { selectMainSubscriptionMode(SubscriptionMode.BLACKLIST) }
+        whitelistModeButton.setOnClickListener { selectMainSubscriptionMode(SubscriptionMode.WHITELIST) }
+        updateMainModeButtons()
+
         val statusFill = Color.argb(190, Color.red(panelColor), Color.green(panelColor), Color.blue(panelColor))
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -225,6 +261,23 @@ class MainActivity : Activity() {
                 topMargin = dp(7)
             }
         )
+        nextServerButton = button("СЛЕДУЮЩИЙ СЕРВЕР").apply {
+            textSize = 9f
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(9), 0, dp(9), 0)
+            visibility = View.GONE
+            alpha = 0f
+            elevation = dp(4).toFloat()
+        }
+        mapStage.addView(
+            nextServerButton,
+            FrameLayout.LayoutParams(dp(146), dp(36), Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(8)
+                bottomMargin = dp(7)
+            }
+        )
+        nextServerButton.setOnClickListener { requestNextAutomaticServer() }
 
         val serverFill = Color.argb(
             205, Color.red(panelLightColor), Color.green(panelLightColor), Color.blue(panelLightColor)
@@ -435,7 +488,7 @@ class MainActivity : Activity() {
         serverScreenOpening = true
         try {
             startActivity(Intent(this, ServersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-            overridePendingTransition(0, 0)
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         } catch (error: RuntimeException) {
             serverScreenOpening = false
             android.util.Log.e("NOVA", "Не удалось открыть экран серверов", error)
@@ -520,6 +573,7 @@ class MainActivity : Activity() {
         busy = true
         selectingAutomatically = !manual
         cancelRequested = false
+        skipCurrentCandidateRequested = false
         setButtonsEnabled(false)
         setState(if (manual) "Подключаю выбранный сервер…" else "Подбираю сервер…")
         setDetails(
@@ -586,6 +640,16 @@ class MainActivity : Activity() {
                 var connected = false
                 for ((index, candidate) in ordered.withIndex()) {
                     if (cancelRequested) break
+                    if (skipCurrentCandidateRequested && !manual) {
+                        skipCurrentCandidateRequested = false
+                        publish("Сервер пропущен пользователем. Перехожу к следующему…")
+                        continue
+                    }
+                    runOnUiThread {
+                        if (::nextServerButton.isInitialized && nextServerButtonVisible && busy) {
+                            nextServerButton.isEnabled = true
+                        }
+                    }
                     publish(
                         if (manual) "Подключаю выбранный сервер…"
                         else "Автопроверка узла ${index + 1}/${ordered.size}…"
@@ -636,6 +700,11 @@ class MainActivity : Activity() {
                         continue
                     }
                     if (cancelRequested) break
+                    if (skipCurrentCandidateRequested && !manual) {
+                        skipCurrentCandidateRequested = false
+                        publish("Сервер пропущен пользователем. Перехожу к следующему…")
+                        continue
+                    }
 
                     val alreadyBlocking = KillSwitchManager.isBlocking(this) &&
                         VpnStatus.state.value == VpnConnectionState.KILL_SWITCH_ACTIVE
@@ -657,6 +726,13 @@ class MainActivity : Activity() {
                     )
                     AutoVlessVpnService.start(this, config, candidate.id)
                     if (!waitForVpnState(VPN_START_TIMEOUT_MS)) {
+                        if (skipCurrentCandidateRequested && !manual) {
+                            AutoVlessVpnService.stop(this)
+                            waitForVpnStopped(12_000L)
+                            skipCurrentCandidateRequested = false
+                            publish("Сервер пропущен пользователем. Проверяю следующий…")
+                            continue
+                        }
                         ServerHealthStore.save(
                             applicationContext, candidate.id, ServerHealthState.VPN_START_FAILED,
                             "VPN-туннель не перешёл в рабочее состояние за отведённое время."
@@ -675,18 +751,88 @@ class MainActivity : Activity() {
                     }
 
                     val probe = TunnelConnectivityChecker.check(
-                        isCancelled = { cancelRequested },
+                        isCancelled = { cancelRequested || skipCurrentCandidateRequested },
                         throughProxy = true,
                         timeoutMs = 7_000L
                     )
+                    if (skipCurrentCandidateRequested && !manual) {
+                        AutoVlessVpnService.stop(this)
+                        waitForVpnStopped(12_000L)
+                        skipCurrentCandidateRequested = false
+                        publish("Сервер пропущен пользователем. Проверяю следующий…")
+                        continue
+                    }
                     if (probe.ready) {
-                        ServerHealthStore.save(
-                            applicationContext, candidate.id, ServerHealthState.VPN_READY,
-                            "VPN-туннель запущен; интернет и HTTPS-домены Telegram доступны."
-                        )
                         if (cancelRequested) {
                             AutoVlessVpnService.stop(this)
                             break
+                        }
+                        if (skipCurrentCandidateRequested && !manual) {
+                            AutoVlessVpnService.stop(this)
+                            waitForVpnStopped(12_000L)
+                            skipCurrentCandidateRequested = false
+                            publish("Сервер пропущен пользователем. Проверяю следующий…")
+                            continue
+                        }
+
+                        val excludedCountries = ExcludedCountryRoutingStore.load(applicationContext)
+                        var verifiedExit: ServerGeoLocation? = null
+                        if (excludedCountries.isNotEmpty()) {
+                            publish("Проверяю страну фактического VPN-выхода…")
+                            val exitGeo = ServerLocationLookup.lookupUser(applicationContext, forceRefresh = true)
+                            if (skipCurrentCandidateRequested && !manual) {
+                                AutoVlessVpnService.stop(this)
+                                waitForVpnStopped(12_000L)
+                                skipCurrentCandidateRequested = false
+                                publish("Сервер пропущен пользователем. Проверяю следующий…")
+                                continue
+                            }
+                            if (exitGeo == null || exitGeo.countryCode.isBlank()) {
+                                ServerHealthStore.save(
+                                    applicationContext, candidate.id, ServerHealthState.COUNTRY_UNVERIFIED,
+                                    "Не удалось определить страну внешнего IP VPN. При активных исключениях узел отклонён."
+                                )
+                                AutoVlessVpnService.stop(this)
+                                waitForVpnStopped(12_000L)
+                                publish("Страна VPN-выхода не подтверждена. Узел отклонён.")
+                                if (manual) return@execute
+                                continue
+                            }
+                            val exitCode = exitGeo.countryCode.uppercase(Locale.ROOT)
+                            if (exitCode in excludedCountries) {
+                                val countryName = ExcludedCountryCatalog.countries.firstOrNull { it.code == exitCode }?.title ?: exitCode
+                                ServerHealthStore.save(
+                                    applicationContext, candidate.id, ServerHealthState.COUNTRY_EXCLUDED,
+                                    "Фактический VPN-выход: $countryName ($exitCode). Страна отмечена как исключённая."
+                                )
+                                AutoVlessVpnService.stop(this)
+                                waitForVpnStopped(12_000L)
+                                publish("Отклонён VPN-выход из $countryName ($exitCode): эта страна исключена.")
+                                if (manual) return@execute
+                                continue
+                            }
+                            verifiedExit = exitGeo
+                        }
+                        if (skipCurrentCandidateRequested && !manual) {
+                            AutoVlessVpnService.stop(this)
+                            waitForVpnStopped(12_000L)
+                            skipCurrentCandidateRequested = false
+                            publish("Сервер пропущен пользователем. Проверяю следующий…")
+                            continue
+                        }
+                        ServerHealthStore.save(
+                            applicationContext, candidate.id, ServerHealthState.VPN_READY,
+                            if (verifiedExit != null) {
+                                "VPN работает. Фактический выход: ${verifiedExit.country} (${verifiedExit.countryCode}). Интернет и Telegram доступны."
+                            } else {
+                                "VPN-туннель запущен; интернет и HTTPS-домены Telegram доступны."
+                            }
+                        )
+                        verifiedExit?.let { exitGeo ->
+                            geoLookupConnectionId = candidate.id
+                            geoLookupRetryAfterMs = Long.MAX_VALUE
+                            routeMapView.setDestination(exitGeo)
+                            updateLocationHint("VPN-ВЫХОД · ${exitGeo.country} (${exitGeo.countryCode})")
                         }
                         AutoVlessVpnService.confirmConnected(this)
                         ConnectionStore.rememberSuccessful(this, candidate.id)
@@ -779,7 +925,7 @@ class MainActivity : Activity() {
     private fun waitForVpnState(timeoutMs: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (System.nanoTime() < deadline) {
-            if (cancelRequested) return false
+            if (cancelRequested || skipCurrentCandidateRequested) return false
             when (VpnStatus.state.value) {
                 VpnConnectionState.VERIFYING,
                 VpnConnectionState.CONNECTED -> return true
@@ -788,7 +934,8 @@ class MainActivity : Activity() {
                 else -> Thread.sleep(150L)
             }
         }
-        return VpnStatus.state.value == VpnConnectionState.CONNECTED && !cancelRequested
+        return VpnStatus.state.value == VpnConnectionState.CONNECTED &&
+            !cancelRequested && !skipCurrentCandidateRequested
     }
 
     private fun waitForVpnStopped(timeoutMs: Long): Boolean {
@@ -872,6 +1019,7 @@ class MainActivity : Activity() {
         busy = false
         selectingAutomatically = false
         cancelRequested = false
+        skipCurrentCandidateRequested = false
         runOnUiThread {
             setButtonsEnabled(true)
             updateStatus()
@@ -1042,7 +1190,119 @@ class MainActivity : Activity() {
         })
         updateServerMeta()
         updateConnectionAnimation()
+        updateHomeInteractionControls()
         updateRouteMap()
+    }
+
+    private fun updateMainModeButtons() {
+        if (!::blacklistModeButton.isInitialized || !::whitelistModeButton.isInitialized) return
+        val inBlacklist = SubscriptionManager.loadMode(this) == SubscriptionMode.BLACKLIST
+        blacklistModeButton.text = if (inBlacklist) "✓ ЧС · ЧЁРНЫЙ СПИСОК" else "ЧС · ЧЁРНЫЙ СПИСОК"
+        whitelistModeButton.text = if (!inBlacklist) "✓ БС · БЕЛЫЙ СПИСОК" else "БС · БЕЛЫЙ СПИСОК"
+        blacklistModeButton.alpha = if (inBlacklist) 1f else 0.68f
+        whitelistModeButton.alpha = if (inBlacklist) 0.68f else 1f
+    }
+
+    private fun selectMainSubscriptionMode(mode: SubscriptionMode) {
+        if (SubscriptionManager.loadMode(this) == mode) return
+        SubscriptionManager.saveMode(this, mode)
+        ConnectionStore.select(this, null)
+        ConnectionStore.setAutoSelectionEnabled(this, true)
+        updateMainModeButtons()
+        updateNodeCount(force = true)
+        setDetails("Переключён режим ${mode.shortTitle}. Обновляю список серверов…")
+        refreshSubscriptions(showToast = false, mode = mode)
+    }
+
+    private fun animateModeControls(visible: Boolean) {
+        if (!::modeControlsRow.isInitialized) return
+        val row = modeControlsRow
+        if (modeControlsTargetVisible == visible &&
+            ((visible && row.visibility == View.VISIBLE && row.height >= dp(39)) ||
+                (!visible && row.visibility == View.GONE))
+        ) return
+        modeControlsTargetVisible = visible
+        modeControlsAnimator?.cancel()
+        val fullHeight = dp(43)
+        if (visible) {
+            row.visibility = View.VISIBLE
+            val lp = row.layoutParams
+            lp.height = 0
+            row.layoutParams = lp
+            row.alpha = 0f
+            row.translationY = -dp(5).toFloat()
+        }
+        val from = if (visible) 0 else row.height.coerceAtLeast(dp(39))
+        val to = if (visible) fullHeight else 0
+        modeControlsAnimator = ValueAnimator.ofInt(from, to).apply {
+            duration = 220L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val animatedHeight = animator.animatedValue as Int
+                row.layoutParams = row.layoutParams.apply { height = animatedHeight }
+                val fraction = (animatedHeight.toFloat() / fullHeight).coerceIn(0f, 1f)
+                row.alpha = fraction
+                row.translationY = if (visible) -dp(5) * (1f - fraction) else -dp(4) * fraction
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (modeControlsTargetVisible != visible) return
+                    val lp = row.layoutParams
+                    lp.height = fullHeight
+                    row.layoutParams = lp
+                    row.alpha = 1f
+                    row.translationY = 0f
+                    if (!visible) row.visibility = View.GONE
+                }
+            })
+            start()
+        }
+    }
+
+    private fun animateNextServerButton(visible: Boolean) {
+        if (!::nextServerButton.isInitialized || nextServerButtonVisible == visible) return
+        nextServerButtonVisible = visible
+        nextServerButton.animate().cancel()
+        if (visible) {
+            nextServerButton.visibility = View.VISIBLE
+            nextServerButton.isEnabled = true
+            nextServerButton.alpha = 0f
+            nextServerButton.translationY = dp(5).toFloat()
+            nextServerButton.animate().alpha(1f).translationY(0f)
+                .setDuration(180L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        } else {
+            nextServerButton.isEnabled = false
+            nextServerButton.animate().alpha(0f).translationY(dp(4).toFloat())
+                .setDuration(150L)
+                .withEndAction {
+                    if (!nextServerButtonVisible) nextServerButton.visibility = View.GONE
+                    nextServerButton.alpha = 0f
+                    nextServerButton.translationY = 0f
+                }
+                .start()
+        }
+    }
+
+    private fun updateHomeInteractionControls() {
+        val connected = VpnStatus.state.value == VpnConnectionState.CONNECTED
+        if (::modeControlsRow.isInitialized) {
+            updateMainModeButtons()
+            animateModeControls(!connected)
+        }
+        val showNext = busy && selectingAutomatically && !cancelRequested &&
+            VpnStatus.state.value != VpnConnectionState.CONNECTED
+        animateNextServerButton(showNext)
+    }
+
+    private fun requestNextAutomaticServer() {
+        if (!busy || !selectingAutomatically || cancelRequested) return
+        skipCurrentCandidateRequested = true
+        nextServerButton.isEnabled = false
+        setDetails("Пропускаю текущий сервер и проверяю следующий…")
+        AutoVlessVpnService.stop(this)
+        updateHomeInteractionControls()
     }
 
     private fun updateServerMeta() {
