@@ -14,8 +14,10 @@ data class TunnelConnectivityResult(
     val telegramAvailable: Boolean,
     val elapsedMs: Long
 ) {
+    // A working tunnel requires Internet. Telegram is reported separately because
+    // Telegram endpoints can be blocked independently of general connectivity.
     val ready: Boolean
-        get() = internetAvailable && telegramAvailable
+        get() = internetAvailable
 }
 
 object TunnelConnectivityChecker {
@@ -83,8 +85,8 @@ object TunnelConnectivityChecker {
                 } else {
                     internetAvailable = internetAvailable || outcome.second
                 }
-                if (internetAvailable && telegramResponses >= requiredTelegramResponses) {
-                    return TunnelConnectivityResult(true, true, elapsedMs(startedAt))
+                if (internetAvailable) {
+                    return TunnelConnectivityResult(true, telegramResponses >= requiredTelegramResponses, elapsedMs(startedAt))
                 }
             }
             return TunnelConnectivityResult(

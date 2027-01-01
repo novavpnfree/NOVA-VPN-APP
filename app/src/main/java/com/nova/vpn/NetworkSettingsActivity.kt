@@ -884,18 +884,21 @@ class NetworkSettingsActivity : Activity() {
             val swatch = View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(themeAccent(theme))
-                    setStroke(dp(1), 0x66FFFFFF)
+                    setColor(themeSurfacePreview(theme))
+                    setStroke(dp(1), if (theme == NovaTheme.LIGHT) 0x66505268 else 0x66FFFFFF)
                 }
             }
-            row.addView(swatch, LinearLayout.LayoutParams(dp(25), dp(25)).apply {
+            row.addView(swatch, LinearLayout.LayoutParams(dp(28), dp(28)).apply {
                 marginEnd = dp(12)
             })
             val labels = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            labels.addView(text(theme.title, 14f, white, true))
+            labels.addView(text(theme.title, 14f, white, true).apply {
+                maxLines = 1
+                includeFontPadding = false
+            })
             labels.addView(text(
                 when (theme) {
                     NovaTheme.PURPLE -> "Фирменный фиолетовый"
@@ -905,8 +908,12 @@ class NetworkSettingsActivity : Activity() {
                     NovaTheme.EMERALD -> "Изумрудный зелёный"
                     NovaTheme.ROSE -> "Мягкий розовый"
                 },
-                10f, muted
-            ).apply { setPadding(0, dp(3), 0, 0) })
+                10.5f, muted
+            ).apply {
+                maxLines = 1
+                includeFontPadding = false
+                setPadding(0, dp(4), 0, 0)
+            })
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(text(if (selected) "✓" else "›", 18f, if (selected) palette.accent else muted, true))
             root.addView(row, LinearLayout.LayoutParams(-1, dp(58)).apply {
@@ -927,6 +934,15 @@ class NetworkSettingsActivity : Activity() {
         dialog.window?.setGravity(Gravity.BOTTOM)
         dialog.window?.setDimAmount(0.56f)
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+
+    private fun themeSurfacePreview(theme: NovaTheme): Int = when (theme) {
+        NovaTheme.PURPLE -> 0xFF09080F.toInt()
+        NovaTheme.DARK -> 0xFF060A0F.toInt()
+        NovaTheme.LIGHT -> 0xFFF2F4FA.toInt()
+        NovaTheme.OCEAN -> 0xFF06131D.toInt()
+        NovaTheme.EMERALD -> 0xFF06120E.toInt()
+        NovaTheme.ROSE -> 0xFF12070D.toInt()
     }
 
     private fun themeAccent(theme: NovaTheme): Int = when (theme) {
