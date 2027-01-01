@@ -49,8 +49,10 @@ class AutoVlessVpnService :
 
     companion object {
         private const val TAG = "NOVA VPN"
-        private const val MAX_FAILOVER_CANDIDATES = 1_200
-        private const val MAX_FAILOVER_PROBES = 360
+        private const val MAX_FAILOVER_CANDIDATES = 200
+        private const val MAX_FAILOVER_PROBES = 60
+        private const val FAILOVER_TUNNEL_SETTLE_MS = 3_000L
+        private const val HEALTH_FAILURES_THRESHOLD = 3
         private const val EXTRA_CONFIG = "config"
         private const val EXTRA_CONNECTION_ID = "connection_id"
         private const val EXTRA_ALLOW_AUTO_FAILOVER = "allow_auto_failover"
@@ -126,6 +128,9 @@ class AutoVlessVpnService :
     private val executor =
         Executors.newSingleThreadExecutor()
 
+    private val failoverExecutor =
+        Executors.newSingleThreadExecutor()
+
     private val connectivityManager: ConnectivityManager
         get() =
             getSystemService(
@@ -157,7 +162,11 @@ class AutoVlessVpnService :
 
     @Volatile private var healthFailures = 0
     @Volatile private var automaticFailoverAllowedForSession = true
-    private var healthRunnable: Runnable? = null
+    @Volatile private var healthRunnable: Runnable? = null
+
+    private val failoverLock = Any()
+    @Volatile private var failoverInProgress = false
+    @Volatile private var failoverGeneration: Long = 0L
 
     @Volatile
     private var currentSessionStartId = 0
@@ -392,12 +401,19 @@ class AutoVlessVpnService :
         }
     }
 
+    private fun cancelFailover() {
+        synchronized(failoverLock) {
+            failoverGeneration += 1L
+        }
+    }
+
     private fun startVpn(
         config: String,
         connectionId: String,
         startId: Int,
         allowAutomaticFailover: Boolean = ConnectionStore.autoSelectionEnabled(this)
     ) {
+        cancelFailover()
         synchronized(this) {
 
             if (!VpnLifecyclePolicy.canStart(
@@ -604,6 +620,8 @@ class AutoVlessVpnService :
                 return
             }
 
+            cancelFailover()
+
             if (KillSwitchManager.isEnabled(this)) {
                 enterKillSwitchMode(stopStartId, activeConfig)
                 return
@@ -653,6 +671,7 @@ class AutoVlessVpnService :
     }
 
     override fun onDestroy() {
+        cancelFailover()
         synchronized(this) {
             releaseVpnResources()
 
@@ -671,6 +690,7 @@ class AutoVlessVpnService :
         }
 
         executor.shutdownNow()
+        failoverExecutor.shutdownNow()
         if (liveService === this) liveService = null
 
         super.onDestroy()
@@ -1008,13 +1028,7 @@ class AutoVlessVpnService :
                         ?: ""
 
                 setAndroidPackageNames(
-                    StringArray(
-                        packages
-                            ?.toList()
-                            ?.iterator()
-                            ?: emptyList<String>()
-                                .iterator()
-                    )
+                    StringArray(packages?.toList() ?: emptyList())
                 )
             }
 
@@ -1154,9 +1168,7 @@ class AutoVlessVpnService :
                     }
 
             boxInterface.addresses =
-                StringArray(
-                    addresses.iterator()
-                )
+                StringArray(addresses)
 
             val dnsServers =
                 properties
@@ -1166,9 +1178,7 @@ class AutoVlessVpnService :
                     }
 
             boxInterface.dnsServer =
-                StringArray(
-                    dnsServers.iterator()
-                )
+                StringArray(dnsServers)
 
             Log.d(
                 TAG,
@@ -1670,12 +1680,12 @@ class AutoVlessVpnService :
     }
 
     private class StringArray(
-        private val iterator:
-        Iterator<String>
+        private val values: List<String>
     ) : StringIterator {
+        private val iterator = values.iterator()
 
         override fun len(): Int =
-            0
+            values.size
 
         override fun hasNext(): Boolean =
             iterator.hasNext()
@@ -1692,29 +1702,48 @@ class AutoVlessVpnService :
         healthFailures = 0
         val task = object : Runnable {
             override fun run() {
-                executor.execute {
-                    if (commandServer == null) return@execute
-                    if (checkTunnelInternet()) {
-                        healthFailures = 0
-                    } else {
-                        healthFailures++
-                        if (healthFailures >= 3) {
-                            healthFailures = 0
-                            if (automaticFailoverAllowedForSession &&
-                                ConnectionStore.autoSelectionEnabled(this@AutoVlessVpnService)
-                            ) {
-                                switchToNextSubscriptionNode()
-                            } else {
-                                DiagnosticLogStore.append(
-                                    this@AutoVlessVpnService,
-                                    "Ручной режим: соединение нестабильно, но выбранный сервер оставлен без автоматической замены"
-                                )
-                                updateForegroundNotification("NOVA VPN · выбранный сервер · проблема с сетью")
+                val scheduledTask = this
+                try {
+                    failoverExecutor.execute worker@{
+                        try {
+                            if (healthRunnable !== scheduledTask || commandServer == null) return@worker
+                            if (failoverInProgress) return@worker
+
+                            val state = VpnStatus.state.value
+                            if (state == VpnConnectionState.KILL_SWITCH_ACTIVE ||
+                                state == VpnConnectionState.ERROR ||
+                                state == VpnConnectionState.DISCONNECTED
+                            ) return@worker
+
+                            if (checkTunnelInternet()) {
+                                healthFailures = 0
+                                return@worker
+                            }
+
+                            healthFailures++
+                            if (healthFailures >= HEALTH_FAILURES_THRESHOLD) {
+                                healthFailures = 0
+                                if (automaticFailoverAllowedForSession &&
+                                    ConnectionStore.autoSelectionEnabled(this@AutoVlessVpnService)
+                                ) {
+                                    switchToNextSubscriptionNode()
+                                } else {
+                                    DiagnosticLogStore.append(
+                                        this@AutoVlessVpnService,
+                                        "Ручной режим: соединение нестабильно, но выбранный сервер оставлен без автоматической замены"
+                                    )
+                                    updateForegroundNotification("NOVA VPN · выбранный сервер · проблема с сетью")
+                                }
+                            }
+                        } finally {
+                            if (healthRunnable === scheduledTask) {
+                                healthHandler.postDelayed(scheduledTask, 60_000L)
                             }
                         }
                     }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Health monitor task could not be queued", error)
                 }
-                healthHandler.postDelayed(this, 60_000L)
             }
         }
         healthRunnable = task
@@ -1728,87 +1757,221 @@ class AutoVlessVpnService :
     }
 
     private fun checkTunnelInternet(): Boolean =
-        TunnelConnectivityChecker.check().ready
+        TunnelConnectivityChecker.check(throughProxy = true, timeoutMs = 7_000L).ready
 
     private fun switchToNextSubscriptionNode() {
-        if (!automaticFailoverAllowedForSession || !ConnectionStore.autoSelectionEnabled(this)) {
-            DiagnosticLogStore.append(this, "Автопереключение пропущено: включён ручной выбор сервера")
-            return
+        val generation = synchronized(failoverLock) {
+            if (failoverInProgress) return
+            failoverInProgress = true
+            failoverGeneration
         }
-        val activeId = VpnStatus.activeConnectionId.value
-        val allCandidates = ConnectionStore.loadSubscriptionCandidates(this)
-            .filterNot { it.id == activeId }
-        val candidates = spreadFailoverCandidates(allCandidates, MAX_FAILOVER_CANDIDATES)
-        if (candidates.isEmpty()) {
-            if (KillSwitchManager.isEnabled(this)) {
-                enterKillSwitchMode(currentSessionStartId, activeConfig)
-            } else {
-                VpnStatus.set(VpnConnectionState.ERROR)
-                DiagnosticLogStore.append(this, "Автопереключение: в выбранном режиме нет запасных узлов")
+
+        fun cancelled(): Boolean = generation != failoverGeneration
+
+        try {
+            if (!automaticFailoverAllowedForSession ||
+                !ConnectionStore.autoSelectionEnabled(this)
+            ) {
+                DiagnosticLogStore.append(this, "Автопереключение пропущено: включён ручной выбор сервера")
+                return
             }
-            return
-        }
 
-        VpnStatus.set(VpnConnectionState.VERIFYING)
-        updateForegroundNotification("Мягкий подбор запасного сервера…")
+            val activeId = VpnStatus.activeConnectionId.value
+            val allCandidates = ConnectionStore.loadSubscriptionCandidates(this)
+                .filterNot { it.id == activeId }
+            if (cancelled()) return
 
-        // TCP reachability is only a sorting hint. Every unprobed, UDP-only or
-        // non-responding candidate remains in the real tunnel-test queue.
-        val pingResults = SubscriptionManager.pingCandidates(
-            candidates.take(MAX_FAILOVER_PROBES),
-            ::protect,
-            maxConcurrent = 8,
-            timeoutMs = 5_000L,
-            connectTimeoutMs = 1_800
-        )
-        val ranked = pingResults.map { it.connection }
-        val rankedIds = ranked.mapTo(HashSet()) { it.id }
-        val ordered = ranked + candidates.filterNot { it.id in rankedIds }
+            if (allCandidates.isEmpty()) {
+                finishFailoverWithFailure("Автопереключение: в выбранном режиме нет запасных узлов")
+                return
+            }
 
-        DiagnosticLogStore.append(
-            this,
-            "Автопереключение: мягкая сортировка ${pingResults.size} узлов; всего в очереди ${ordered.size}"
-        )
+            val requestedCountryCode = ServerCountryRoutingStore.load(this)
+            val candidatePool = if (requestedCountryCode == null) {
+                spreadFailoverCandidates(allCandidates, MAX_FAILOVER_CANDIDATES)
+            } else {
+                val matching = ServerCountryCatalog.filterByCountry(allCandidates, requestedCountryCode)
+                val matchingIds = matching.mapTo(HashSet()) { it.id }
+                val unknown = allCandidates.filter {
+                    ServerCountryCatalog.detect(it.name + " " + it.source) == null
+                }
+                val otherCountries = allCandidates.filter {
+                    it.id !in matchingIds &&
+                        ServerCountryCatalog.detect(it.name + " " + it.source) != null
+                }
+                (matching + unknown + otherCountries)
+                    .distinctBy { it.id }
+                    .take(MAX_FAILOVER_CANDIDATES)
+            }
+            if (cancelled()) return
 
-        for (candidate in ordered) {
-            try {
-                val profile = ConnectionProfileParser.parse(candidate.link)
-                val rawConfig = ConnectionConfigBuilder.build(
-                    profile,
-                    RoutingSettingsStore.load(this)
+            if (candidatePool.isEmpty()) {
+                finishFailoverWithFailure("Автопереключение: список кандидатов пуст")
+                return
+            }
+
+            if (requestedCountryCode != null &&
+                ServerCountryCatalog.filterByCountry(allCandidates, requestedCountryCode).isEmpty()
+            ) {
+                DiagnosticLogStore.append(
+                    this,
+                    "Автопереключение: в названиях не найдено узлов страны $requestedCountryCode; фактическая страна будет проверена после запуска каждого кандидата"
                 )
-                val networkConfig = NetworkConfigTransformer.apply(
-                    rawConfig,
-                    NetworkSettingsStore.load(this)
+            }
+
+            VpnStatus.set(VpnConnectionState.VERIFYING)
+            updateForegroundNotification("Проверяю запасные серверы…")
+
+            val pingResults = try {
+                SubscriptionManager.pingCandidates(
+                    candidatePool.take(MAX_FAILOVER_PROBES),
+                    ::protect,
+                    maxConcurrent = 8,
+                    timeoutMs = 5_000L,
+                    connectTimeoutMs = 1_800
                 )
-                val config = ConnectionPreferencesTransformer.apply(
-                    networkConfig,
-                    ConnectionPreferencesStore.load(this)
+            } catch (error: Exception) {
+                Log.w(TAG, "Failover ping failed; keeping subscription order", error)
+                emptyList()
+            }
+            if (cancelled()) return
+
+            val ranked = pingResults.map { it.connection }
+            val rankedIds = ranked.mapTo(HashSet()) { it.id }
+            val ordered = ranked + candidatePool.filterNot { it.id in rankedIds }
+
+            DiagnosticLogStore.append(
+                this,
+                "Автопереключение: проверка ${pingResults.size} TCP-узлов; всего в очереди ${ordered.size}"
+            )
+
+            for (candidate in ordered) {
+                if (cancelled()) return
+
+                val config = try {
+                    val profile = ConnectionProfileParser.parse(candidate.link)
+                    val rawConfig = ConnectionConfigBuilder.build(
+                        profile,
+                        RoutingSettingsStore.load(this)
+                    )
+                    val networkConfig = NetworkConfigTransformer.apply(
+                        rawConfig,
+                        NetworkSettingsStore.load(this)
+                    )
+                    ConnectionPreferencesTransformer.apply(
+                        networkConfig,
+                        ConnectionPreferencesStore.load(this)
+                    )
+                } catch (error: Exception) {
+                    Log.w(TAG, "Failover config build failed for ${candidate.name}", error)
+                    continue
+                }
+
+                if (LibboxValidator.validate(config).isFailure || cancelled()) continue
+
+                val applied = synchronized(this) {
+                    val server = commandServer ?: return@synchronized false
+                    if (cancelled()) return@synchronized false
+                    try {
+                        KillSwitchManager.setBlocking(this, false)
+                        server.startOrReloadService(config, OverrideOptions())
+                        activeConfig = config
+                        true
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Failover start failed for ${candidate.name}", error)
+                        false
+                    }
+                }
+                if (!applied) {
+                    if (cancelled()) return
+                    continue
+                }
+
+                var remaining = FAILOVER_TUNNEL_SETTLE_MS
+                while (remaining > 0L && !cancelled()) {
+                    val step = minOf(100L, remaining)
+                    try {
+                        Thread.sleep(step)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return
+                    }
+                    remaining -= step
+                }
+                if (cancelled()) return
+
+                val probe = TunnelConnectivityChecker.check(
+                    isCancelled = { cancelled() },
+                    throughProxy = true,
+                    timeoutMs = 7_000L
                 )
-                if (LibboxValidator.validate(config).isFailure) continue
-                val server = commandServer ?: return
-                KillSwitchManager.setBlocking(this, false)
-                server.startOrReloadService(config, OverrideOptions())
-                activeConfig = config
-                Thread.sleep(5_000L)
-                if (checkTunnelInternet()) {
+                if (cancelled()) return
+                if (!probe.ready) {
+                    DiagnosticLogStore.append(this, "Запасной узел ${candidate.name}: нет подтверждённого интернет-трафика через VPN")
+                    continue
+                }
+
+                val exitGeo = if (requestedCountryCode != null) {
+                    ServerLocationLookup.lookupVpnExit(this, forceRefresh = true)
+                } else {
+                    null
+                }
+                if (cancelled()) return
+
+                if (requestedCountryCode != null &&
+                    !exitGeo?.countryCode.equals(requestedCountryCode, ignoreCase = true)
+                ) {
+                    val actual = exitGeo?.let { "${it.country} (${it.countryCode})" } ?: "не удалось определить"
+                    DiagnosticLogStore.append(
+                        this,
+                        "Запасной узел ${candidate.name} отклонён: VPN-выход $actual, выбрана страна $requestedCountryCode"
+                    )
+                    continue
+                }
+
+                val settled = synchronized(this) {
+                    if (cancelled() || commandServer == null) return@synchronized false
                     VpnStatus.setActiveConnectionId(candidate.id)
                     ConnectionStore.rememberSuccessful(this, candidate.id)
                     VpnStatus.set(VpnConnectionState.CONNECTED)
                     healthFailures = 0
+                    LauncherIconManager.showGreen(this)
                     updateForegroundNotification("NOVA VPN · " + candidate.name)
-                    DiagnosticLogStore.append(this, "Автопереключение: " + candidate.name)
+                    DiagnosticLogStore.append(
+                        this,
+                        if (exitGeo != null) {
+                            "Автопереключение: ${candidate.name}; фактический выход ${exitGeo.country} (${exitGeo.countryCode})"
+                        } else {
+                            "Автопереключение: " + candidate.name
+                        }
+                    )
+                    true
+                }
+                if (settled) {
+                    startHealthMonitor()
                     return
                 }
-            } catch (error: Exception) {
-                Log.w(TAG, "Automatic failover candidate failed", error)
+                return
+            }
+
+            if (!cancelled()) {
+                val countrySuffix = requestedCountryCode?.let { " в выбранной стране $it" } ?: ""
+                finishFailoverWithFailure("Автопереключение: рабочий сервер$countrySuffix не найден")
+            }
+        } finally {
+            synchronized(failoverLock) {
+                failoverInProgress = false
             }
         }
+    }
+
+    private fun finishFailoverWithFailure(message: String) {
+        DiagnosticLogStore.append(this, message)
+        VpnStatus.setActiveConnectionId(null)
         if (KillSwitchManager.isEnabled(this)) {
             enterKillSwitchMode(currentSessionStartId, activeConfig)
         } else {
             VpnStatus.set(VpnConnectionState.ERROR)
-            DiagnosticLogStore.append(this, "Автопереключение: все сохранённые узлы проверены, рабочий не найден")
         }
     }
 
@@ -1817,6 +1980,7 @@ class AutoVlessVpnService :
         connectionId: String,
         startId: Int
     ) {
+        cancelFailover()
         synchronized(this) {
             val server = commandServer ?: run {
                 startVpn(config, connectionId, startId)

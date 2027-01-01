@@ -97,7 +97,8 @@ object ServerCountryCatalog {
     val validCodes: Set<String> = countries.mapTo(LinkedHashSet()) { it.code }
 
     fun detect(label: String): ServerCountryOption? {
-        val value = " ${label.lowercase()} "
+        val raw = label.lowercase()
+        val value = " ${raw.replace(Regex("[^\\p{L}\\p{N}]+"), " ")} "
         val aliases = mapOf(
             "DE" to listOf("germany", "deutschland", "германи", "германия", "франкфурт"),
             "NL" to listOf("netherlands", "nederland", "нидерланд", "амстердам", "holland"),
@@ -134,9 +135,20 @@ object ServerCountryCatalog {
         return countries.firstOrNull { country ->
             val codeToken = " ${country.code.lowercase()} "
             value.contains(codeToken) ||
-                value.contains(country.flag) ||
+                raw.contains(country.flag) ||
                 value.contains(country.title.lowercase()) ||
                 aliases[country.code].orEmpty().any { value.contains(it) }
+        }
+    }
+
+    fun filterByCountry(
+        candidates: List<SavedConnection>,
+        countryCode: String
+    ): List<SavedConnection> {
+        val normalizedCode = countryCode.trim().uppercase()
+        if (normalizedCode !in validCodes) return emptyList()
+        return candidates.filter { candidate ->
+            detect(candidate.name + " " + candidate.source)?.code == normalizedCode
         }
     }
 }

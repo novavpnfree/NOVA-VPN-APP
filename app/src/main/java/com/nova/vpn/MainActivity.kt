@@ -103,7 +103,7 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_RUN_SELECTED_CHECK = "com.nova.vpn.extra.RUN_SELECTED_CHECK"
         private const val VPN_PERMISSION_REQUEST = 701
-        private const val MAX_AUTO_CANDIDATES = 120
+        private const val MAX_AUTO_CANDIDATES = 400
         private const val VPN_START_TIMEOUT_MS = 13_000L
     }
 
@@ -846,7 +846,7 @@ class MainActivity : Activity() {
                         if (requestedCountryCode != null) {
                             val requestedCountry = ServerCountryCatalog.countries.firstOrNull { it.code == requestedCountryCode }
                             publish("Проверяю реальный VPN-выход: ${requestedCountry?.title ?: requestedCountryCode}…")
-                            val exitGeo = ServerLocationLookup.lookupUser(applicationContext, forceRefresh = true)
+                            val exitGeo = ServerLocationLookup.lookupVpnExit(applicationContext, forceRefresh = true)
                             if (skipCurrentCandidateRequested && !manual) {
                                 AutoVlessVpnService.stop(this)
                                 waitForVpnStopped(12_000L)

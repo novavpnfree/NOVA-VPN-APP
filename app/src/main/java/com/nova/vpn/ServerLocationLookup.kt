@@ -16,6 +16,45 @@ object ServerLocationLookup {
         return parseResponse(json, includeCity = true)
     }
 
+
+    /**
+     * Resolve the public VPN egress using NOVA's local SOCKS inbound.
+     * Never use the device's direct route for this country verification.
+     */
+    fun lookupVpnExit(
+        context: Context,
+        forceRefresh: Boolean = true
+    ): ServerGeoLocation? {
+        if (VpnStatus.state.value != VpnConnectionState.VERIFYING &&
+            VpnStatus.state.value != VpnConnectionState.CONNECTED
+        ) return null
+
+        val proxy = java.net.Proxy(
+            java.net.Proxy.Type.SOCKS,
+            java.net.InetSocketAddress("127.0.0.1", 20809)
+        )
+        val connection = (URL(
+            "https://ipwho.is/?fields=success,country,country_code,city,latitude,longitude"
+        ).openConnection(proxy) as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = if (forceRefresh) 5_000 else 3_500
+            readTimeout = if (forceRefresh) 5_000 else 3_500
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty("User-Agent", "${context.applicationContext.packageName}/NOVA-VPN")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return null
+            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            return parseResponse(json, includeCity = true)
+        } catch (_: Exception) {
+            return null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun lookupUser(context: Context, forceRefresh: Boolean = false): ServerGeoLocation? {
         if (!forceRefresh) cachedUserLocation(context)?.let { return it }
         val connection = (URL(
