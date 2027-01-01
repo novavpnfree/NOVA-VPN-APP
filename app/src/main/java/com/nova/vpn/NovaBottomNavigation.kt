@@ -204,7 +204,6 @@ object NovaAnimations {
                         .setDuration(150L)
                         .setInterpolator(android.view.animation.DecelerateInterpolator())
                         .start()
-                        .start()
                 }
             }
             false
