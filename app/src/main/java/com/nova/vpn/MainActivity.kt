@@ -652,9 +652,12 @@ class MainActivity : Activity() {
                     return@execute
                 }
 
-                // A node is accepted only after VPN startup and real traffic checks, never by TCP port reachability.
+                // Country selection checks the complete pool and validates the real VPN exit after HTTP GET.
+                val requestedCountryCode = if (manual) null else ServerCountryRoutingStore.load(applicationContext)
                 val candidatePool = if (manual) {
                     listOf(selected!!)
+                } else if (requestedCountryCode != null) {
+                    spreadCandidates(candidates)
                 } else {
                     spreadCandidates(candidates).take(MAX_AUTO_CANDIDATES)
                 }
@@ -710,9 +713,7 @@ class MainActivity : Activity() {
                         }
                         val rawConfig = ConnectionConfigBuilder.build(
                             parsed,
-                            RoutingSettingsStore.load(this).copy(
-                                excludedCountries = ExcludedCountryRoutingStore.load(this)
-                            )
+                            RoutingSettingsStore.load(this)
                         )
                         val networkConfig = NetworkConfigTransformer.apply(
                             rawConfig,
@@ -835,10 +836,10 @@ class MainActivity : Activity() {
                             continue
                         }
 
-                        val excludedCountries = ExcludedCountryRoutingStore.load(applicationContext)
                         var verifiedExit: ServerGeoLocation? = null
-                        if (excludedCountries.isNotEmpty()) {
-                            publish("Проверяю страну фактического VPN-выхода…")
+                        if (requestedCountryCode != null) {
+                            val requestedCountry = ServerCountryCatalog.countries.firstOrNull { it.code == requestedCountryCode }
+                            publish("Проверяю реальный VPN-выход: ${requestedCountry?.title ?: requestedCountryCode}…")
                             val exitGeo = ServerLocationLookup.lookupUser(applicationContext, forceRefresh = true)
                             if (skipCurrentCandidateRequested && !manual) {
                                 AutoVlessVpnService.stop(this)
@@ -850,25 +851,23 @@ class MainActivity : Activity() {
                             if (exitGeo == null || exitGeo.countryCode.isBlank()) {
                                 ServerHealthStore.save(
                                     applicationContext, candidate.id, ServerHealthState.COUNTRY_UNVERIFIED,
-                                    "Не удалось определить страну внешнего IP VPN. При активных исключениях узел отклонён."
+                                    "HTTP GET прошёл, но страну фактического VPN-выхода подтвердить не удалось."
                                 )
                                 AutoVlessVpnService.stop(this)
                                 waitForVpnStopped(12_000L)
-                                publish("Страна VPN-выхода не подтверждена. Узел отклонён.")
-                                if (manual) return@execute
+                                publish("Не удалось подтвердить страну VPN-выхода. Проверяю следующий сервер…")
                                 continue
                             }
-                            val exitCode = exitGeo.countryCode.uppercase(Locale.ROOT)
-                            if (exitCode in excludedCountries) {
-                                val countryName = ExcludedCountryCatalog.countries.firstOrNull { it.code == exitCode }?.title ?: exitCode
+                            val actualCode = exitGeo.countryCode.uppercase(Locale.ROOT)
+                            if (actualCode != requestedCountryCode) {
+                                val actualName = ServerCountryCatalog.countries.firstOrNull { it.code == actualCode }?.title ?: exitGeo.country
                                 ServerHealthStore.save(
-                                    applicationContext, candidate.id, ServerHealthState.COUNTRY_EXCLUDED,
-                                    "Фактический VPN-выход: $countryName ($exitCode). Страна отмечена как исключённая."
+                                    applicationContext, candidate.id, ServerHealthState.COUNTRY_MISMATCH,
+                                    "Фактический выход: $actualName ($actualCode), выбрана другая страна."
                                 )
                                 AutoVlessVpnService.stop(this)
                                 waitForVpnStopped(12_000L)
-                                publish("Отклонён VPN-выход из $countryName ($exitCode): эта страна исключена.")
-                                if (manual) return@execute
+                                publish("Этот узел выходит через $actualName, а выбрана ${requestedCountry?.title ?: requestedCountryCode}. Ищу следующий…")
                                 continue
                             }
                             verifiedExit = exitGeo
@@ -932,7 +931,12 @@ class MainActivity : Activity() {
                     AutoVlessVpnService.stop(this)
                     publish("Подключение остановлено")
                 } else if (!connected && !manual) {
-                    publish("Подключение не удалось. Обнови подписки и попробуй снова.")
+                    val requestedCountry = requestedCountryCode?.let { code -> ServerCountryCatalog.countries.firstOrNull { it.code == code } }
+                    if (requestedCountry != null) {
+                        publish("Не найдено рабочих серверов в ${requestedCountry.title}. Проверено узлов: ${ordered.size}. Выбери другую страну или обнови подписки.")
+                    } else {
+                        publish("Подключение не удалось. Обнови подписки и попробуй снова.")
+                    }
                     AutoVlessVpnService.stop(this)
                 }
             } catch (error: Exception) {
