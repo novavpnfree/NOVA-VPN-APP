@@ -19,15 +19,6 @@ object SingBoxBaseConfigBuilder {
                 proxyOutbound,
                 4
             )
-        val countryCacheConfig = if (routing.excludedCountries.isNotEmpty()) """
-              ,
-              "experimental": {
-                "cache_file": {
-                  "enabled": true
-                }
-              }
-        """ else ""
-
         return """
             {
               "log": {
@@ -88,7 +79,6 @@ $outbound,
                 }
               ],
               "route": ${SingBoxRoutingConfigBuilder.build(routing)}
-$countryCacheConfig
             }
         """.trimIndent()
     }
