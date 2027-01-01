@@ -32,6 +32,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.Executors
 
 class NetworkSettingsActivity : Activity() {
     private val palette: NovaPalette get() = NovaAppearance.palette(this)
@@ -42,6 +43,10 @@ class NetworkSettingsActivity : Activity() {
     private val muted: Int get() = palette.muted
     private val ice: Int get() = palette.accent
     private val handler = Handler(Looper.getMainLooper())
+    private val settingsWorker = Executors.newSingleThreadExecutor()
+    private var detectRussianDefaults = false
+    private var detectBankingDefaults = false
+    private var settingsTabInitialized = false
 
     private lateinit var ipv4Switch: Switch
     private lateinit var ipv6Switch: Switch
@@ -108,8 +113,8 @@ class NetworkSettingsActivity : Activity() {
         selectedPackages += initialRouting.packages
         russianPackages += initialRouting.russianPackages
         bankingPackages += initialRouting.bankingPackages
-        if (russianPackages.isEmpty()) russianPackages += RoutingPresetCatalog.detectRussianApps(this)
-        if (bankingPackages.isEmpty()) bankingPackages += RoutingPresetCatalog.detectBankingApps(this)
+        detectRussianDefaults = russianPackages.isEmpty()
+        detectBankingDefaults = bankingPackages.isEmpty()
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -118,7 +123,7 @@ class NetworkSettingsActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(30))
+            setPadding(dp(4), dp(2), dp(4), dp(12))
         }
         scroll.addView(root)
         settingsHeader = text("НАСТРОЙКИ NOVA", 25f, white, true)
@@ -302,7 +307,8 @@ class NetworkSettingsActivity : Activity() {
         )
         russianCard.addView(russianBypassSwitch, margin(top = 8))
         russianAppsSummary = text(
-            "Автоматически найдено: " + russianPackages.size + " установленных российских приложений",
+            if (detectRussianDefaults) "Ищу приложения в фоне…" else
+                "Автоматически найдено: " + russianPackages.size + " установленных российских приложений",
             11f, muted
         ).apply { setPadding(0, dp(7), 0, 0) }
         russianCard.addView(russianAppsSummary)
@@ -320,7 +326,8 @@ class NetworkSettingsActivity : Activity() {
         )
         bankingCard.addView(bankingBypassSwitch, margin(top = 8))
         bankingAppsSummary = text(
-            "Автоматически найдено: " + bankingPackages.size + " установленных банковских приложений",
+            if (detectBankingDefaults) "Ищу приложения в фоне…" else
+                "Автоматически найдено: " + bankingPackages.size + " установленных банковских приложений",
             11f, muted
         ).apply { setPadding(0, dp(7), 0, 0) }
         bankingCard.addView(bankingAppsSummary)
@@ -423,12 +430,14 @@ class NetworkSettingsActivity : Activity() {
         ).apply { setPadding(0, dp(10), 0, 0) })
 
         val screen = FrameLayout(this).apply { setBackgroundColor(bg) }
-        screen.addView(WinterSnowView(this), FrameLayout.LayoutParams(-1, -1))
-        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+        }
         shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         shell.addView(
             NovaBottomNavigation.create(this, NovaTab.SETTINGS),
-            LinearLayout.LayoutParams(-1, dp(78))
+            LinearLayout.LayoutParams(-1, dp(68))
         )
         screen.addView(shell, FrameLayout.LayoutParams(-1, -1))
         setContentView(screen)
@@ -444,12 +453,30 @@ class NetworkSettingsActivity : Activity() {
         updateBackgroundStatus()
         updateSubscriptionSummary()
         updateBypassSummaries()
+        loadAppPresetsAsync()
     }
 
     private fun selectSettingsTab(connection: Boolean) {
         if (!::generalContent.isInitialized || !::connectionContent.isInitialized) return
         val target = if (connection) connectionContent else generalContent
         val hidden = if (connection) generalContent else connectionContent
+
+        if (!settingsTabInitialized) {
+            target.visibility = View.VISIBLE
+            target.alpha = 1f
+            target.translationY = 0f
+            hidden.visibility = View.GONE
+            hidden.alpha = 1f
+            hidden.translationY = 0f
+            settingsTabInitialized = true
+            settingsHeader.text = if (connection) "СОЕДИНЕНИЕ" else "НАСТРОЙКИ NOVA"
+            settingsSubtitle.text = if (connection) {
+                "DNS И ПАРАМЕТРЫ VPN-ТУННЕЛЯ"
+            } else {
+                "ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ"
+            }
+            return
+        }
 
         hidden.animate().cancel()
         target.animate().cancel()
@@ -479,6 +506,25 @@ class NetworkSettingsActivity : Activity() {
                 "DNS И ПАРАМЕТРЫ VPN-ТУННЕЛЯ"
             } else {
                 "ПЕРСОНАЛИЗАЦИЯ И МАРШРУТИЗАЦИЯ"
+            }
+        }
+    }
+
+    private fun loadAppPresetsAsync() {
+        if (!detectRussianDefaults && !detectBankingDefaults) return
+        settingsWorker.execute {
+            val result = runCatching { RoutingPresetCatalog.detectDefaults(applicationContext) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || result.isFailure) return@runOnUiThread
+                val (russian, banking) = result.getOrThrow()
+                if (detectRussianDefaults && russianPackages.isEmpty()) russianPackages.addAll(russian)
+                if (detectBankingDefaults && bankingPackages.isEmpty()) bankingPackages.addAll(banking)
+                detectRussianDefaults = false
+                detectBankingDefaults = false
+                updateBypassSummaries()
+                if (uiReady && (initialRouting.bypassRussianAppsEnabled || initialRouting.bypassBankingAppsEnabled)) {
+                    persistSettings()
+                }
             }
         }
     }
@@ -900,6 +946,7 @@ class NetworkSettingsActivity : Activity() {
                 } else 0
         } else 0
         window.decorView.systemUiVisibility = flags
+        NovaSystemUi.apply(this)
     }
 
     private fun choosePackageSet(
@@ -1159,6 +1206,7 @@ class NetworkSettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        settingsWorker.shutdownNow()
         killSwitchColorAnimator?.cancel()
         killSwitchColorAnimator = null
         if (::killSwitchToggle.isInitialized) killSwitchToggle.animate().cancel()

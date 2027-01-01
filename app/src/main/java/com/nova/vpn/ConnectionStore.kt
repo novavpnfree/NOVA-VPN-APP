@@ -17,6 +17,7 @@ object ConnectionStore {
     private const val KEY = "items"
     private const val KEY_LAST_SUCCESSFUL_ID = "last_successful_id"
     private const val KEY_SELECTED_ID = "selected_connection_id"
+    private const val KEY_AUTO_SELECTION_ENABLED = "auto_selection_enabled"
 
     fun loadAll(context: Context): List<SavedConnection> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
@@ -63,7 +64,19 @@ object ConnectionStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
             if (connectionId.isNullOrBlank()) remove(KEY_SELECTED_ID)
             else putString(KEY_SELECTED_ID, connectionId)
+            putBoolean(KEY_AUTO_SELECTION_ENABLED, connectionId.isNullOrBlank())
         }.apply()
+    }
+
+    fun autoSelectionEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_AUTO_SELECTION_ENABLED, selectedId(context) == null)
+    }
+
+    fun setAutoSelectionEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_AUTO_SELECTION_ENABLED, enabled)
+            .apply()
     }
 
     fun lastSuccessfulId(context: Context): String? =

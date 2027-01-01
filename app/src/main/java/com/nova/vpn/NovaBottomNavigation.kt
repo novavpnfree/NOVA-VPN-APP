@@ -81,7 +81,7 @@ object NovaBottomNavigation {
                             Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         )
                         activity.startActivity(intent)
-                        activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                        activity.overridePendingTransition(0, 0)
                     } catch (error: ActivityNotFoundException) {
                         Toast.makeText(
                             activity,
@@ -136,6 +136,25 @@ object NovaBottomNavigation {
 
     private fun dp(activity: Activity, value: Int): Int =
         (value * activity.resources.displayMetrics.density).toInt()
+}
+
+object NovaSystemUi {
+    fun apply(activity: Activity) {
+        val window = activity.window
+        @Suppress("DEPRECATION")
+        run {
+            window.decorView.systemUiVisibility =
+                window.decorView.systemUiVisibility or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            window.insetsController?.systemBarsBehavior =
+                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            window.insetsController?.hide(android.view.WindowInsets.Type.navigationBars())
+        }
+    }
 }
 
 object NovaAnimations {

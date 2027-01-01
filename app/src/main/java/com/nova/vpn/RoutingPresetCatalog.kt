@@ -48,13 +48,20 @@ object RoutingPresetCatalog {
         }
     }
 
-    fun detectRussianApps(context: android.content.Context): Set<String> =
-        InstalledAppsLoader.load(context)
+    fun detectDefaults(context: android.content.Context): Pair<Set<String>, Set<String>> {
+        val installed = InstalledAppsLoader.load(context)
+        val russian = installed.asSequence()
             .filter { app -> matches(app.label, russianTerms) }
             .mapTo(LinkedHashSet()) { it.packageName }
-
-    fun detectBankingApps(context: android.content.Context): Set<String> =
-        InstalledAppsLoader.load(context)
+        val banking = installed.asSequence()
             .filter { app -> matches(app.label, bankingTerms) }
             .mapTo(LinkedHashSet()) { it.packageName }
+        return russian to banking
+    }
+
+    fun detectRussianApps(context: android.content.Context): Set<String> =
+        detectDefaults(context).first
+
+    fun detectBankingApps(context: android.content.Context): Set<String> =
+        detectDefaults(context).second
 }

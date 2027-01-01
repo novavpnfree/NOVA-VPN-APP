@@ -92,7 +92,28 @@ class NovaRouteMapView(context: Context) : View(context) {
     private var routeAnimator: ValueAnimator? = null
     private var zoomScale = 1.08f
     private var zoomAnimator: ValueAnimator? = null
+    private var mapReadyListener: ((Boolean) -> Unit)? = null
     private val europeCameraFocus = ServerGeoLocation("Европа", "EU", 50.0, 15.0)
+
+    fun setOnMapReadyListener(listener: (Boolean) -> Unit) {
+        mapReadyListener = listener
+        when {
+            countryPaths.isNotEmpty() -> {
+                mapReadyListener = null
+                listener(true)
+            }
+            failed -> {
+                mapReadyListener = null
+                listener(false)
+            }
+        }
+    }
+
+    private fun notifyMapReady(success: Boolean) {
+        val listener = mapReadyListener ?: return
+        mapReadyListener = null
+        listener(success)
+    }
 
     fun setConnectionState(isConnected: Boolean, isConnecting: Boolean) {
         if (connected == isConnected && connecting == isConnecting) return
@@ -126,24 +147,9 @@ class NovaRouteMapView(context: Context) : View(context) {
     }
 
     private fun updateRouteAnimation() {
-        val shouldAnimate = isAttachedToWindow && userLocation != null && destination != null
-        if (!shouldAnimate) {
-            routeAnimator?.cancel()
-            routeAnimator = null
-            routeProgress = 0f
-            return
-        }
-        if (routeAnimator?.isStarted == true) return
-        routeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2_700L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.RESTART
-            addUpdateListener {
-                routeProgress = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
+        routeAnimator?.cancel()
+        routeAnimator = null
+        routeProgress = 0f
     }
 
     private fun updateZoom() {
@@ -195,12 +201,17 @@ class NovaRouteMapView(context: Context) : View(context) {
                     failed = result.isEmpty()
                     post {
                         loading = false
-                        if (loaded) rebuildPathsAsync()
+                        if (loaded) rebuildPathsAsync() else notifyMapReady(false)
                         invalidate()
                     }
                 } catch (error: Exception) {
                     Log.e("NOVAMap", "Failed to load bundled map boundaries", error)
-                    post { loading = false; failed = true; invalidate() }
+                    post {
+                        loading = false
+                        failed = true
+                        notifyMapReady(false)
+                        invalidate()
+                    }
                 }
             }
         } catch (error: RejectedExecutionException) {
@@ -259,6 +270,7 @@ class NovaRouteMapView(context: Context) : View(context) {
                         countryPaths = paths
                         pathWidth = w
                         pathHeight = h
+                        notifyMapReady(paths.isNotEmpty())
                         invalidate()
                     } else rebuildPathsAsync()
                 }
